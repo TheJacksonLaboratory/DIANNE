@@ -1054,13 +1054,14 @@ def checkOneSlide(ad, clf, qs=None, ts=None, mpp=None, mfile=None, annotation_th
 
     return result
 
-def get_tile_mask_means3(mfile, ts, mpp, coords, scale=None):
+def get_tile_mask_means3(mfile, ts, mpp, coords, scale=None, verbose=False):
     try:
         m = tifffile.imread(mfile)
         if not scale is None:
             m = cv2.resize(m, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
         m_labeled, num = scipy.ndimage.label(m)
-        print(f'Found {num} objects in mask')
+        if verbose:
+            print(f'Found {num} objects in mask')
         means = []
         objects = []
         for i in range(len(coords)):

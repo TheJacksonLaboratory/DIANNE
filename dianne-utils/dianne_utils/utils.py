@@ -25,9 +25,13 @@ import scipy
 from skimage.measure import label
 from scipy.spatial import KDTree
 
+from sklearn.metrics import roc_curve, auc, roc_auc_score
+from sklearn.metrics import precision_recall_curve, average_precision_score
+
 from dianne_core import PCMA
 from dianne_core import inferProbFast
 from .interpolation import interpolate_points as interpolatePoints
+from .stqutils import get_metrics
 
 class InferenceCancelled(Exception):
     """Raised cooperatively by a run_*_inference_fn when its cancel_event is
@@ -128,17 +132,114 @@ def assign_nearest_shape(
     df[inside_col] = inside
     return df
 
-def get_tile_mask_means3(mfile, ts, mpp, coords, scale=None):
+def test5(PCMA_alpha, patch_size_=8, train_samples=[], test_samples=[], field='Fibrous-tissue', cl='Fibrous',
+         annopath = '/projects/activities/kappsen-tmc/USERS/domans/differential-annotator-dev/expert-annotation', classifierPaths=None,
+         patchCoordinates=None, tile_size=None, ads=None, samples=None, qs=None, mpp=None, ts=None, scale=1.):
+    print(f'PCMA: {PCMA_alpha}')
+    for ic in range(5):
+        strokes_by_sample = loadGUIClassifier(classifierPaths, f'{cl}1.0', return_drawings=True, verbose=False)[0]
+        
+        body_overlap = 0.25
+        subset_strokes_by_sample = {}
+        seed = ic
+        np.random.seed(seed)
+        for sample in train_samples:
+            subset_strokes_by_sample[sample] = {}
+            for k in ['strokes_positive', 'strokes_negative']:
+                sub_ = strokes_by_sample[sample][k]
+                n_ = len(sub_)
+                idx = np.random.choice(np.arange(n_), n_ // 2, replace=False)
+                subset_strokes_by_sample[sample][k] = [v for i, v in enumerate(sub_) if i in idx]
+        clf = getClassifierForFromStrokes(subset_strokes_by_sample, patchCoordinates, tile_size, body_overlap, patch_size_,
+                                        ads, samples, qs, augFunc=PCMA, alpha=PCMA_alpha, seed=0)[0]
+    
+        for infSample in test_samples:
+            x, y, p = inferProbFast(ads[infSample], clf, qs, tsize=ts/mpp, R=2, erode=False, verbose=False)
+            mfile = f'{annopath}/{infSample.replace("-", "_")}-{field}.tiff'
+            
+            M = 4
+            pth = 0.5
+            ath = 0.0
+            
+            xi, yi, pi = interpolatePoints(x, y, p, multiplier=M)
+            means = get_tile_mask_means3_fast(mfile, int(ts/M), mpp, np.vstack([xi, yi]).T.round(0).astype(int), scale=scale, verbose=False)
+            result = {'sample': infSample, 'manual_annotation': np.mean(means)}
+            result.update(get_metrics(pd.Series(pi), pd.Series(means), pth, ath, prefix='dianne_', verbose=False))
+            y_true = pd.Series(means) > 0.
+            y_pred = pd.Series(pi)
+            result['y_true'] = y_true
+            result['y_pred'] = y_pred
+            try:
+                auroc = roc_auc_score(y_true, y_pred)
+                auprc = average_precision_score(y_true, y_pred)
+                result.update({'auroc': auroc, 'auprc': auprc})
+            except Exception as exception:
+                print(exception)
+            # print(result)
+        
+            print(f"{ic}: AUROC/AUPRC/recall {result['auroc']:.2f}/{result['auprc']:.2f}/{result['dianne_recall']:.2f}")
+    return result
+
+def splitit(S):
+    arr = np.array([v.split(' ')[-1].split('/') for v in S.split('\n')]).astype(float)
+    m = arr.mean(axis=0).round(3)
+    s = arr.std(axis=0).round(3)
+    print(f'AUROC/AUPRC/recall {m[0]}±{s[0]}/{m[1]}±{s[1]}/{m[2]}±{s[2]}')
+
+def get_tile_mask_means3_fast(mfile, ts, mpp, coords, scale=None, verbose=False, dfac=4):
+    m = tifffile.imread(mfile)
+    if scale is not None:
+        m = cv2.resize(m, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+    H, W = m.shape
+    h = int(0.5 * ts / mpp)
+    x, y = coords[:, 0], coords[:, 1]
+
+    # --- means via integral image (vectorized) ---
+    ii = cv2.integral(m)  # (H+1, W+1), int32/float64 depending on dtype
+    x0, x1 = np.clip(x - h, 0, W), np.clip(x + h, 0, W)
+    y0, y1 = np.clip(y - h, 0, H), np.clip(y + h, 0, H)
+    area = (x1 - x0) * (y1 - y0)
+    s = ii[y1, x1] - ii[y0, x1] - ii[y1, x0] + ii[y0, x0]
+    means = np.where(area > 0, s / np.maximum(area, 1) / 255., 0.0)
+
+    # --- labels at low res; dominant object per patch ---
+    ml, num = scipy.ndimage.label(m[::dfac, ::dfac])
+    ml = ml.astype(np.int32)
+    hl = max(h // dfac, 1)
+    Hl, Wl = ml.shape
+    xl, yl = x // dfac, y // dfac
+    objects = np.zeros(len(coords), dtype=np.int32)
+    if num:
+        # per-label integral images are too heavy for many labels, so use a
+        # small grid of samples within each patch instead of every pixel
+        offs = np.linspace(-hl, hl - 1, 8).astype(int)
+        votes = np.stack([ml[np.clip(yl + dy, 0, Hl - 1), np.clip(xl + dx, 0, Wl - 1)]
+                          for dy in offs for dx in offs], axis=1)  # (N, 64)
+        for i in range(0, len(votes), 200_000):  # chunked mode of nonzero labels
+            v = votes[i:i + 200_000]
+            order = np.sort(v, axis=1)
+            # mode of nonzero entries
+            res = np.zeros(len(v), dtype=np.int32)
+            for r in range(len(v)):
+                nz = order[r][order[r] != 0]
+                if nz.size:
+                    res[r] = np.bincount(nz).argmax()
+            objects[i:i + 200_000] = res
+    return means
+
+def get_tile_mask_means3(mfile, ts, mpp, coords, scale=None, verbose=False):
     try:
         m = tifffile.imread(mfile)
         if not scale is None:
             m = cv2.resize(m, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
-        print(m.shape)
+        if verbose:
+            print(m.shape)
         dfac = 4
         m_labeled, num = scipy.ndimage.label(m[::dfac, ::dfac])
         if dfac != 1:
             m_labeled = cv2.resize(m_labeled, None, fx=dfac, fy=dfac, interpolation=cv2.INTER_NEAREST)  
-        print(f'Found {num} objects in mask')
+        if verbose:
+            print(f'Found {num} objects in mask')
         h = int(0.5 * ts / mpp)
 
         def process(x0, y0):
@@ -151,7 +252,8 @@ def get_tile_mask_means3(mfile, ts, mpp, coords, scale=None):
             obj = np.bincount(nz).argmax() if len(nz) else 0
             return tv, obj
 
-        print("Computing means and objects for all coordinates in parallel...")
+        if verbose:
+            print("Computing means and objects for all coordinates in parallel...")
         results = Parallel(n_jobs=-1)(delayed(process)(x, y) for x, y in coords)
         means, objects = zip(*results)
 
@@ -174,7 +276,8 @@ def get_tile_mask_means3(mfile, ts, mpp, coords, scale=None):
         #         obj = 0
         #     means.append(tv)
         #     objects.append(obj)
-        print("Computed means and objects for all coordinates.")
+        if verbose:
+            print("Computed means and objects for all coordinates.")
     except Exception as exception:
         print(f'Error in get_tile_mask_means: {exception}')
         means = [0.0] * len(coords)
@@ -951,7 +1054,7 @@ def makeLoadFn(classifierPaths=None):
 
     return _loadfn
 
-def loadGUIClassifier(classifierPaths, clfname, ext='pklz', return_drawings=False):
+def loadGUIClassifier(classifierPaths, clfname, ext='pklz', return_drawings=False, verbose=True):
 
     """Load a classifier and its associated information from a file."""
 
@@ -963,7 +1066,8 @@ def loadGUIClassifier(classifierPaths, clfname, ext='pklz', return_drawings=Fals
         data = {}
 
     clf = data.get('clf', {})
-    print(len(data.get('patches', [])))
+    if verbose:
+        print(len(data.get('patches', [])))
     drawings = data.get('drawings', {})
     count_pos = 0
     for sample in data['drawings'].keys():
@@ -973,7 +1077,8 @@ def loadGUIClassifier(classifierPaths, clfname, ext='pklz', return_drawings=Fals
     for sample in data['drawings'].keys():
         d = data['drawings'][sample]
         count_neg += len(d.get('strokes_negative', []))
-    print(f"Loaded classifier with {count_pos} positive and {count_neg} negative strokes.")
+    if verbose:
+        print(f"Loaded classifier with {count_pos} positive and {count_neg} negative strokes.")
 
     if return_drawings:
         return drawings, clf
@@ -1003,8 +1108,19 @@ def makeListFn(classifierPaths=None, ext='pklz'):
 
     return _listfn
 
+def _useGPU(gpu):
+    """gpu: True / False / 'auto' (use GPU only if torch sees CUDA)."""
+    if gpu != 'auto':
+        return bool(gpu)
+    try:
+        import torch
+        return torch.cuda.is_available()
+    except ImportError:
+        return False
+
+
 def makeRunFn(patchCoordinates, ads, samples, qs, ts, mpp, PCMA_alpha=0.8, n_jobs=16, R=2, erode=False,
-              tile_size=448, patch_size=8, body_overlap=0.25, multiplier=4, alpha_img=0.5):
+              tile_size=448, patch_size=8, body_overlap=0.25, multiplier=4, alpha_img=0.5, gpu='auto'):
     """Return a run_inference_fn compatible with viewer.create_viewer().
 
     All dataset-level variables are captured once at call time; only the
@@ -1034,13 +1150,17 @@ def makeRunFn(patchCoordinates, ads, samples, qs, ts, mpp, PCMA_alpha=0.8, n_job
             ads, samples, qs, augFunc=PCMA, alpha=PCMA_alpha, seed=0)
         if clf is None:
             return
-        x, y, p = inferProbFast(ads[active_sample], clf, qs,
-                                 tsize=ts / mpp, R=R, erode=erode, n_jobs=n_jobs, verbose=False)
+        if _useGPU(gpu):
+            x, y, p = inferProbGPU(ads[active_sample], clf, qs, tsize=ts / mpp, R=R, erode=erode, verbose=False)
+        else:
+            x, y, p = inferProbFast(ads[active_sample], clf, qs,
+                                     tsize=ts / mpp, R=R, erode=erode, n_jobs=n_jobs, verbose=False)
         xi, yi, pi = interpolatePoints(x, y, p, multiplier=multiplier)
         return dict(sample=active_sample, xi=xi, yi=yi, pi=pi,
                     delta=(ts / mpp) / multiplier, alpha=alpha_img,
                     color_low='#FFA500', color_high='#0000FF')
 
+    _runfn.uses_gpu = _useGPU(gpu)
     _runfn.tile_size = tile_size
     _runfn.tile_coords = {s: {'x': ads[s].obs['pxl_col_in_wsi'].values, 'y': ads[s].obs['pxl_row_in_wsi'].values} for s in ads.keys()}
     _runfn.sizes = {s: ads[s].shape[0] for s in samples}
@@ -1407,3 +1527,100 @@ def showGroundTruth(id, ct, df_tile, patchCoordinates, vmax=10):
     se_coor = se_coor.loc[ind]
     x, y, c = se_coor['x'].values, se_coor['y'].values, se_color.values
     return x, y, c, vmax, pd.Series(index=ind, data=c)
+
+
+def inferProbGPU(ad, clf, qs, R=2, f=1.1, tsize=224, s=4000, Nmax=10**7, device=None,
+                 batch_size=None, verbose=True, erode=True):
+    """GPU drop-in for dianne_core.inferProbFast: arbitrary (irregular) point coordinates, Euclidean
+    neighborhood of radius f*R*tsize, np.quantile-style (linear) quantiles per feature, then the classifier.
+    Returns (x, y, p) like inferProbFast. Only valid for linear classifiers with coef_/intercept_ (sklearn LR);
+    the classifier is fused on-GPU as a weighted sum over only the (quantile, feature) pairs it uses."""
+    import torch
+    from dianne_core.core import erodePointProbs
+    from .subtilegpu import _free_budget_bytes, _host_free_budget_bytes
+
+    dev = torch.device(device) if device is not None else torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    print(dev)
+    ad = ad[:Nmax]
+    df = ad.to_df()
+    try:
+        cdf = ad.obs[['pxl_row_in_wsi', 'pxl_col_in_wsi']]
+    except KeyError:
+        cdf = ad.obs[['pxl_row_in_fullres', 'pxl_col_in_fullres']]
+    coords = np.ascontiguousarray(cdf.values[:, [1, 0]].astype(np.float64))
+    nF, nq = df.shape[1], len(qs)
+    stacked = pd.Index([f"{c}_{np.round(q, 2)}" for q in qs for c in df.columns])  # q-major, as in inferProbFast
+    fi = stacked.get_indexer(clf.feat)
+    if (fi == -1).any():
+        raise ValueError(f"clf.feat entries missing: {np.array(clf.feat)[fi == -1][:5]}")
+    w = np.zeros(nq * nF, dtype=np.float32)
+    w[fi] = np.asarray(clf.coef_, dtype=np.float32).reshape(-1)
+    w = w.reshape(nq, nF)
+    used = np.nonzero(np.abs(w).any(0))[0]  # only channels the classifier touches
+    feats = torch.as_tensor(df.values[:, used].astype(np.float32), device=dev)
+    w_t = torch.as_tensor(w[:, used].T.copy(), device=dev)  # (Cu, nq)
+    b0 = float(np.asarray(clf.intercept_).reshape(-1)[0])
+    qs_t = torch.as_tensor(np.asarray(qs), dtype=torch.float32, device=dev)
+    pts = torch.as_tensor(coords, dtype=torch.float32, device=dev)
+    rad2 = float(f * R * tsize) ** 2
+    Cu = len(used)
+
+    def run(q_idx, c_idx, bs):
+        cp, cf = pts[c_idx], feats[c_idx]
+        out, a, m = [], 0, len(c_idx)
+        while a < len(q_idx):
+            e = min(a + bs, len(q_idx))
+            try:
+                d = torch.cdist(pts[q_idx[a:e]], cp).pow_(2)
+                mask = d <= rad2
+                cnt = mask.sum(1)  # >=1: the point itself
+                K = int(cnt.max())
+                dk, ik = torch.topk(d.masked_fill_(~mask, float('inf')), K, dim=1, largest=False)
+                valid = torch.isfinite(dk)  # (b, K)
+                g = cf[ik].permute(0, 2, 1)  # (b, Cu, K)
+                g = g.masked_fill(~valid[:, None, :], float('inf')).sort(dim=-1).values
+                pos = qs_t[None, :] * (cnt[:, None] - 1).float()  # (b, nq), per-row n like np.quantile
+                lo = pos.floor().long()
+                hi = torch.minimum(lo + 1, cnt[:, None] - 1)
+                fr = (pos - lo)[:, None, :]
+                lo_v = g.gather(2, lo[:, None, :].expand(-1, Cu, -1))
+                hi_v = g.gather(2, hi[:, None, :].expand(-1, Cu, -1))
+                Q = lo_v * (1 - fr) + hi_v * fr  # (b, Cu, nq)
+                out.append(torch.sigmoid((Q * w_t[None]).sum((1, 2)) + b0).cpu())
+            except RuntimeError as err:
+                if dev.type != 'cuda' or 'out of memory' not in str(err).lower() or bs <= 1:
+                    raise
+                torch.cuda.empty_cache()
+                bs = max(1, bs // 2)
+                continue
+            a = e
+        return torch.cat(out).numpy()
+
+    lim = coords.min(0), coords.max(0)
+    gx = np.append(np.arange(lim[0][0], lim[1][0], s), lim[1][0] + 1)
+    gy = np.append(np.arange(lim[0][1], lim[1][1], s), lim[1][1] + 1)
+    sh = 1.25 * f * R * tsize
+    X, Y, P = [], [], []
+    cells = [(i, j) for i in range(len(gx) - 1) for j in range(len(gy) - 1)]
+    for i, j in tqdm(cells, desc='inferProbGPU chunks', disable=not verbose):
+        x0, x1, y0, y1 = gx[i], gx[i + 1], gy[j], gy[j + 1]
+        cm = (coords[:, 0] >= x0) & (coords[:, 0] < x1) & (coords[:, 1] >= y0) & (coords[:, 1] < y1)
+        if not cm.any():
+            continue
+        nm = (coords[:, 0] >= x0 - sh) & (coords[:, 0] < x1 + sh) & (coords[:, 1] >= y0 - sh) & (coords[:, 1] < y1 + sh)
+        q_idx = torch.as_tensor(np.nonzero(cm)[0], device=dev)
+        c_idx = torch.as_tensor(np.nonzero(nm)[0], device=dev)
+        m = len(c_idx)
+        if batch_size:
+            bs = batch_size
+        else:  # budget: cdist/mask/topk (~m) + gathered/sorted/gather (~3*Cu*K) floats per query; K from local density
+            K = int(min(m, 2 * m * min(1.0, np.pi * rad2 / ((x1 - x0 + 2 * sh) * (y1 - y0 + 2 * sh))) + 8))
+            budget = (_free_budget_bytes(dev) if dev.type == 'cuda' else _host_free_budget_bytes()) * 0.4
+            bs = int(np.clip(budget // (4 * (3 * m + 4 * Cu * K + 8 * K)), 1, len(q_idx)))
+        p = run(q_idx, c_idx, bs)
+        X.append(coords[cm, 0]); Y.append(coords[cm, 1]); P.append(p)
+
+    x, y, p = np.concatenate(X).tolist(), np.concatenate(Y).tolist(), np.concatenate(P).tolist()
+    if erode:
+        p = erodePointProbs(x, y, p, R=R)
+    return x, y, p

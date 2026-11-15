@@ -776,6 +776,7 @@ def create_viewer(samples, images, width="100%", height="700px", host=None, port
       has_run_subtile_inference = 'true' if run_subtile_inference_fn is not None else 'false',
       has_run_search       = 'true' if run_search_fn is not None else 'false',
       has_cuda             = 'true' if has_cuda else 'false',
+      run_uses_gpu         = 'true' if (has_cuda and getattr(run_inference_fn, 'uses_gpu', False)) else 'false',
       has_save             = 'true' if save_func is not None else 'false',
       has_load             = 'true' if (load_func is not None and list_names_func is not None) else 'false',
       sample_sizes         = _json_for_script(sample_sizes or {}),

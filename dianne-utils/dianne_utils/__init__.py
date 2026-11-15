@@ -2,8 +2,8 @@ from .guided.annotation import jumpStart, runAnnotation, inspectAnnotatedPatches
 from .utils import loadDataAndPreparePatchesStatic
 from .stqutils import inferProb, inferProbPreview, showProbImg, get_metrics
 from .utils import findMyJupyterServer, setupClassifierPaths, saveClassifier, loadClassifier, saveGUIClassifier, loadGUIClassifier
-from .utils import setNotebookWidth, loadSTQParams
-from .utils import getTilesInContour, preparePatchesFromStrokes, visualizePatches, getClassifierForFromStrokes, makeRunFn, makeSaveFn, makeLoadFn, makeListFn, get_tile_mask_means3
+from .utils import setNotebookWidth, loadSTQParams, inferProbGPU
+from .utils import getTilesInContour, preparePatchesFromStrokes, visualizePatches, getClassifierForFromStrokes, makeRunFn, makeSaveFn, makeLoadFn, makeListFn, get_tile_mask_means3, get_tile_mask_means3_fast, splitit, test5
 from .interpolation import interpolate_points as interpolatePoints
 from .mask import makeProbMask, extractContoursForQuPath, viewContoursOnImage
 from .download import downloadZIPFromZenodo, downloadFromZenodo
