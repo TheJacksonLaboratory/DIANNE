@@ -2,7 +2,7 @@
 #SBATCH --job-name="dianne"
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=16
-#SBATCH --mem=120GB
+#SBATCH --mem=240GB
 #SBATCH -e err_jupyter.err
 #SBATCH -o out_jupyter.out
 #SBATCH --export=ALL

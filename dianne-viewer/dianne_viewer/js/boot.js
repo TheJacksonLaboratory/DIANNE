@@ -19,6 +19,7 @@ const HAS_RUN_INFERENCE        = __HAS_RUN_INFERENCE__;
 const HAS_RUN_SUBTILE_INFERENCE = __HAS_RUN_SUBTILE_INFERENCE__;
 const HAS_RUN_SEARCH            = __HAS_RUN_SEARCH__;
 const HAS_CUDA                 = __HAS_CUDA__;
+const RUN_USES_GPU             = __RUN_USES_GPU__; // run fn executes on GPU -> faster loader animation
 const HAS_SAVE                 = __HAS_SAVE__;
 const HAS_LOAD                 = __HAS_LOAD__;
 const SAMPLE_SIZES             = __SAMPLE_SIZES__;
@@ -64,6 +65,7 @@ const samplesRibbon    = document.getElementById('iv-samples');
 
 function log(msg) { statusLeft.textContent = msg; }
 statusUser.textContent = '\u{1F464} ' + CURRENT_USER;
+if (HAS_CUDA) document.getElementById('iv-status-gpu').style.display = '';
 statusUser.title = 'Annotations created/edited in this session are attributed to this user';
 
 // ── Status-bar monitors ───────────────────────────────────────────────────
@@ -602,6 +604,7 @@ _overlayCtrlApi = createOverlayControls({
   HAS_RUN_INFERENCE,
   HAS_RUN_SUBTILE_INFERENCE,
   HAS_RUN_SEARCH,
+  RUN_USES_GPU,
   drawSecondaryLayer: (t) => secLayer.drawSecondaryLayer(t),
   setActiveSampleFn: (s) => setActiveSample(s),
   scrollSampleRibbonFn: (s) => sampleRibbonApi.scrollToSample(s),

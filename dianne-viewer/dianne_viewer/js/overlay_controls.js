@@ -42,6 +42,7 @@ function createOverlayControls({
   HAS_RUN_INFERENCE,
   HAS_RUN_SUBTILE_INFERENCE,
   HAS_RUN_SEARCH,
+  RUN_USES_GPU,
   drawSecondaryLayer,
   setActiveSampleFn,
   scrollSampleRibbonFn,
@@ -623,7 +624,7 @@ function createOverlayControls({
       && Object.prototype.hasOwnProperty.call(SAMPLE_SIZES, ACTIVE_SAMPLE);
     const sampleCellCount = hasSampleSize ? Number(SAMPLE_SIZES[ACTIVE_SAMPLE]) : NaN;
     const nCells = Number.isFinite(sampleCellCount) ? sampleCellCount : 5000;
-    const durationMs = nCells * settings.get('inferMsPerCell');
+    const durationMs = nCells * settings.get('inferMsPerCell') / (RUN_USES_GPU ? 3 : 1);
     console.log('Running inference on sample "' + ACTIVE_SAMPLE + '" with ' + nCells + ' cells; showing loader for ~' + durationMs.toFixed(0) + ' ms');
     if (runBtn) { runBtn.disabled = true; runBtn.style.opacity = '0.5'; runBtn.style.boxShadow = 'none'; }
     // The about-to-run heatmap will replace predPoints, so any temporary
