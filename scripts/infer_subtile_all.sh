@@ -4,10 +4,11 @@
 #SBATCH --gres=gpu:1
 #SBATCH -c 10
 #SBATCH -t 06:00:00
-#SBATCH --mem=120G
+#SBATCH --mem=180G
 #SBATCH --ntasks=1
 #SBATCH --export=ALL
-#SBATCH --array=0-5
+#SBATCH --array=2-2
+####SBATCH --array=0-5
 
 cd $SLURM_SUBMIT_DIR
 export PYTHONBUFFERED=1

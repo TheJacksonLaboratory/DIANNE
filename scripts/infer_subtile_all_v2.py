@@ -79,8 +79,9 @@ def postprocess(sample, clf_name, savePath, y, x, p, dataPath, qs, ts=224, sub=7
         tall = dfq.astype("float32").stack(level=0, future_stack=True)
         tall.index.names = ["sample", "patch", "quantile"]
         tall.columns = tall.columns.astype(str)
-        tall.to_parquet(f"{savePath}/{sample}-patch-quantiles.parquet", engine="pyarrow", compression="zstd", compression_level=19,
+        tall.to_parquet(f"{savePath}/{sample}-patch-quantiles.parquet.tmp", engine="pyarrow", compression="zstd", compression_level=19,
                         use_dictionary=False, write_statistics=False, column_encoding={c: "BYTE_STREAM_SPLIT" for c in tall.columns})
+        os.replace(f"{savePath}/{sample}-patch-quantiles.parquet.tmp", f"{savePath}/{sample}-patch-quantiles.parquet")  # atomic: a kill never leaves a partial "done" file
         return sample, clf_name, None
     except Exception as e:
         import traceback; return sample, clf_name, traceback.format_exc()
