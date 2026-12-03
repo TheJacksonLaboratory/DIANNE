@@ -17,11 +17,11 @@ done
 if [[ "$DEVICE" == gpu ]]; then
     : "${TIME:=1h}"
     PART=gpu_a100_mig QOS=gpu_inference GRES=(--gres=gpu:1) NV=--nv
-    CONTAINER=/projects/chuang-lab/USERS/domans/containers/mtimm-python.sif
+    CONTAINER=/projects/chuang-lab/USERS/domans/containers/mtimm-python-v2.sif
 else
     : "${TIME:=8h}"
     PART=compute QOS=batch GRES=() NV=
-    CONTAINER=/projects/chuang-lab/USERS/domans/containers/scanpy-seurat-v3.sif
+    CONTAINER=/projects/chuang-lab/USERS/domans/containers/scanpy-seurat-v4.sif
 fi
 [[ "$TIME" =~ ^[0-9]+$ ]] && TIME="${TIME}:00:00" || TIME="${TIME%h}:00:00"
 
