@@ -134,8 +134,12 @@ def assign_nearest_shape(
 
 def test5(PCMA_alpha, patch_size_=8, train_samples=[], test_samples=[], field='Fibrous-tissue', cl='Fibrous',
          annopath = '/projects/activities/kappsen-tmc/USERS/domans/differential-annotator-dev/expert-annotation', classifierPaths=None,
-         patchCoordinates=None, tile_size=None, ads=None, samples=None, qs=None, mpp=None, ts=None, scale=1.):
+         patchCoordinates=None, tile_size=None, ads=None, samples=None, qs=None, mpp=None, ts=None, scale=1., n_bootstrap=100):
     print(f'PCMA: {PCMA_alpha}')
+    y_true_all, y_pred_all = [], []
+    pth = 0.5
+    ath = 0.0
+    aurocs, auprcs, recalls, precisions, f1_scores, accuracies, fprs = [], [], [], [], [], [], []
     for ic in range(5):
         strokes_by_sample = loadGUIClassifier(classifierPaths, f'{cl}1.0', return_drawings=True, verbose=False)[0]
         
@@ -158,27 +162,91 @@ def test5(PCMA_alpha, patch_size_=8, train_samples=[], test_samples=[], field='F
             mfile = f'{annopath}/{infSample.replace("-", "_")}-{field}.tiff'
             
             M = 4
-            pth = 0.5
-            ath = 0.0
-            
             xi, yi, pi = interpolatePoints(x, y, p, multiplier=M)
             means = get_tile_mask_means3_fast(mfile, int(ts/M), mpp, np.vstack([xi, yi]).T.round(0).astype(int), scale=scale, verbose=False)
             result = {'sample': infSample, 'manual_annotation': np.mean(means)}
-            result.update(get_metrics(pd.Series(pi), pd.Series(means), pth, ath, prefix='dianne_', verbose=False))
-            y_true = pd.Series(means) > 0.
             y_pred = pd.Series(pi)
-            result['y_true'] = y_true
-            result['y_pred'] = y_pred
+            y_true = pd.Series(means)
+
+            y_true_all.append(y_true)
+            y_pred_all.append(y_pred)
+
+            result.update(get_metrics(y_pred, y_true, pth, ath, prefix='dianne_', verbose=False))
             try:
-                auroc = roc_auc_score(y_true, y_pred)
-                auprc = average_precision_score(y_true, y_pred)
+                auroc = roc_auc_score(y_true > 0., y_pred)
+                auprc = average_precision_score(y_true > 0., y_pred)
                 result.update({'auroc': auroc, 'auprc': auprc})
             except Exception as exception:
                 print(exception)
-            # print(result)
-        
-            print(f"{ic}: AUROC/AUPRC/recall {result['auroc']:.2f}/{result['auprc']:.2f}/{result['dianne_recall']:.2f}")
-    return result
+
+            recalls.append(result['dianne_recall'])
+            precisions.append(result['dianne_precision'])
+            f1_scores.append(result['dianne_f1_score'])
+            accuracies.append(result['dianne_accuracy'])
+            fprs.append(result['dianne_fpr'])
+            aurocs.append(auroc)
+            auprcs.append(auprc)
+    
+            print(f"{ic}: AUROC/AUPRC/recall {result['auroc']:.3f}/{result['auprc']:.3f}/{result['dianne_recall']:.3f}")
+
+    mmaping = {'AUROC': aurocs, 'AUPRC': auprcs, 'Recall': recalls, 'FPR': fprs, 'Precision': precisions, 'F1 Score': f1_scores, 'Accuracy': accuracies}
+    for name, scores in mmaping.items():
+        print(f"{name}\t{np.mean(scores):.3f}±{np.std(scores):.3f}")
+    
+    def do_bootstrap(y_true, y_pred, pth, ath, n_bootstrap, verbose=False):
+        if n_bootstrap > 0:
+            y_true = pd.concat(y_true_all).to_numpy()
+            y_pred = pd.concat(y_pred_all).to_numpy()
+            rng = np.random.default_rng(0)
+
+            aurocs, auprcs, recalls, precisions, f1_scores, accuracies, fprs = [], [], [], [], [], [], []
+            n = len(y_true)
+
+            def one_bootstrap(idx, y_true, y_pred, pth, ath):
+                yt, yp = y_true[idx], y_pred[idx]
+                yt_bin = (yt > ath).astype(int)
+
+                scores = get_metrics(pd.Series(yp), pd.Series(yt), pth, ath,
+                                    prefix='dianne_', verbose=False)
+                return {
+                    "auroc": roc_auc_score(yt_bin, yp),
+                    "auprc": average_precision_score(yt_bin, yp),
+                    "recall": scores['dianne_recall'],
+                    "precision": scores['dianne_precision'],
+                    "f1": scores['dianne_f1_score'],
+                    "accuracy": scores['dianne_accuracy'],
+                    "fpr": scores['dianne_fpr'],
+                }
+
+            all_idx = [rng.choice(n, size=n, replace=True) for _ in range(n_bootstrap)]
+
+            gen = Parallel(n_jobs=-1, return_as="generator")(delayed(one_bootstrap)(idx, y_true, y_pred, pth, ath) for idx in all_idx)
+            results = list(tqdm(gen, total=n_bootstrap, desc="Bootstrapping", disable=not verbose))
+
+            aurocs     = [r["auroc"] for r in results]
+            auprcs     = [r["auprc"] for r in results]
+            recalls    = [r["recall"] for r in results]
+            precisions = [r["precision"] for r in results]
+            f1_scores  = [r["f1"] for r in results]
+            accuracies = [r["accuracy"] for r in results]
+            fprs       = [r["fpr"] for r in results]
+
+            for name, scores in [
+                ("AUROC", aurocs),
+                ("AUPRC", auprcs),
+                ("Recall", recalls),
+                ("Precision", precisions),
+                ("F1 Score", f1_scores),
+                ("Accuracy", accuracies),
+                ("FPR", fprs),
+            ]:
+                lower = np.percentile(scores, 2.5)
+                upper = np.percentile(scores, 97.5)
+                print(f"{name}: {np.mean(scores):.3f} (95% CI: {lower:.3f} - {upper:.3f})")
+
+    do_bootstrap(y_true_all, y_pred_all, pth, ath, n_bootstrap)
+
+    return
 
 def splitit(S):
     arr = np.array([v.split(' ')[-1].split('/') for v in S.split('\n')]).astype(float)
