@@ -190,6 +190,14 @@ def _fetch_xe_zip(bundle_path, fname, fs=None, s3=None, s3_bucket=None):
     return None
 
 
+def _cpu_cores():
+    """CPU cores usable by this process (respects Slurm/cgroup affinity), not the node's total."""
+    try:
+        return len(os.sched_getaffinity(0))
+    except Exception:
+        return os.cpu_count() or 1
+
+
 def _detect_cuda():
     """Best-effort torch.cuda.is_available() check, without requiring torch
     to be installed (many viewer use cases never touch GPU inference)."""
@@ -777,6 +785,7 @@ def create_viewer(samples, images, width="100%", height="700px", host=None, port
       has_run_subtile_inference = 'true' if run_subtile_inference_fn is not None else 'false',
       has_run_search       = 'true' if run_search_fn is not None else 'false',
       has_cuda             = 'true' if has_cuda else 'false',
+      cpu_cores            = str(_cpu_cores()),
       run_uses_gpu         = 'true' if (has_cuda and getattr(run_inference_fn, 'uses_gpu', False)) else 'false',
       has_save             = 'true' if save_func is not None else 'false',
       has_load             = 'true' if (load_func is not None and list_names_func is not None) else 'false',

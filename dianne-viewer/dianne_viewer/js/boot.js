@@ -19,6 +19,7 @@ const HAS_RUN_INFERENCE        = __HAS_RUN_INFERENCE__;
 const HAS_RUN_SUBTILE_INFERENCE = __HAS_RUN_SUBTILE_INFERENCE__;
 const HAS_RUN_SEARCH            = __HAS_RUN_SEARCH__;
 const HAS_CUDA                 = __HAS_CUDA__;
+const CPU_CORES                = __CPU_CORES__;   // server-process usable cores
 const RUN_USES_GPU             = __RUN_USES_GPU__; // run fn executes on GPU -> faster loader animation
 const HAS_SAVE                 = __HAS_SAVE__;
 const HAS_LOAD                 = __HAS_LOAD__;
@@ -66,6 +67,23 @@ const samplesRibbon    = document.getElementById('iv-samples');
 function log(msg) { statusLeft.textContent = msg; }
 statusUser.textContent = '\u{1F464} ' + CURRENT_USER;
 if (HAS_CUDA) document.getElementById('iv-status-gpu').style.display = '';
+document.getElementById('iv-status-cpu').textContent = CPU_CORES + ' CPU' + (CPU_CORES === 1 ? '' : 's');
+// Local (browser-machine) WebGPU badge: shown whenever WebGPU is usable; green when it will actually be used
+// (no server CUDA + "Use local GPU" ticked), grey when merely available.
+(function () {
+  const el = document.getElementById('iv-status-lgpu');
+  let ok = false, name = '';
+  const paint = () => {
+    if (!ok) return;
+    const used = !HAS_CUDA && !!settings.get('useLocalGpu');
+    el.style.display = '';
+    el.style.color = used ? '#3fb950' : '#8b949e';
+    el.textContent = 'Local GPU';
+    el.title = 'WebGPU available on this computer: ' + name + (used ? '\nIn use for Run / Run subtile' : (HAS_CUDA ? '\nNot used: server has CUDA' : '\nTick Settings → "Use local GPU" to use it'));
+  };
+  ivLocalGpuProbe().then(r => { ok = r.ok; name = r.text; paint(); });
+  window.__ivPaintLocalGpu = paint;   // re-run once `settings` exists / changes (see below)
+})();
 statusUser.title = 'Annotations created/edited in this session are attributed to this user';
 
 // ── Status-bar monitors ───────────────────────────────────────────────────
@@ -169,6 +187,7 @@ const settings = createSettings(overlayControls, root, {
   inferMsPerCell: INFERENCE_MS_PER_CELL,
   maxCellsBoundaries: MAX_CELLS,
 }, BASE_URL, PERSISTED_SETTINGS, HAS_CUDA);
+settings.onChange(k => { if (k === null || k === 'useLocalGpu') window.__ivPaintLocalGpu(); });
 
 // ── Secondary image layer (created after viewport+settings; inserted before tileLayer) ─
 // _overlayCtrlApi must be declared before createSecondaryLayer because its constructor
