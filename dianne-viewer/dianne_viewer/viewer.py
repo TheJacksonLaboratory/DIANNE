@@ -719,6 +719,7 @@ def create_viewer(samples, images, width="100%", height="700px", host=None, port
       'visium.js',
       'draw.js',
       'hover.js',
+      'local_gpu.js',
       'settings.js',
       'toolbar.js',
       'demo.js',

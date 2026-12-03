@@ -3,8 +3,10 @@ import json
 import os
 import queue
 import re
+import secrets
 import socket
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
@@ -192,6 +194,7 @@ class ViewerServer:
         # run_*_inference_fn that supports cooperative cancellation (see
         # supports_cancel) polls it between its slower steps.
         self._cancel_event = threading.Event()
+        self._gpu_job = None   # (job_id, job dict) published by _local_gpu_offload; single slot
         # Polled by the client (GET /inference_progress) while a /run_inference
         # or /run_subtile_inference POST is in flight, so the loading modal can
         # show which phase is running (e.g. "computing features" vs "GPU
@@ -265,6 +268,37 @@ class ViewerServer:
             'fraction': fraction, 'sample': sample,
         }
 
+    def _local_gpu_offload(self, job, timeout=60):
+        """Publish `job` (see dianne_utils.utils._gpu_job_*) for the browser to run on the user's
+        local GPU via WebGPU, and block (inference worker thread) until it POSTs the probabilities.
+        Returns float32 probs, or None (browser gone/failed/unsupported) so the caller falls back
+        to its server-side path."""
+        jid = secrets.token_hex(8)
+        job.update(t=time.monotonic(), probs=None, done=threading.Event())
+        self._gpu_job = (jid, job)
+        self._inference_progress = {'active': True, 'phase': 'local_gpu', 'job': jid, 'fraction': None,
+                                    'message': 'Waiting for local GPU (browser)…', 'sample': job.get('sample')}
+        try:
+            while not job['done'].wait(0.5):
+                if self._cancel_event.is_set():
+                    raise InferenceCancelled('cancelled during local GPU inference')
+                if time.monotonic() - job['t'] > timeout:
+                    print('[local-gpu] browser stopped responding; falling back to server-side inference')
+                    break
+            return job['probs']
+        finally:
+            self._gpu_job = None
+            if job['probs'] is None:
+                self._set_inference_progress('running', 'Local GPU unavailable — running on server…', sample=job.get('sample'))
+
+    def _gpu_job_get(self, qs):
+        cur = self._gpu_job
+        jid = (qs.get('job') or [''])[0]
+        if cur is None or cur[0] != jid:
+            return None
+        cur[1]['t'] = time.monotonic()
+        return cur[1]
+
     def _inference_loop(self):
         """Long-lived worker: picks up (fn, fn_kwargs, result_event, result_box) tuples."""
         while True:
@@ -273,6 +307,10 @@ class ViewerServer:
                 break
             fn, fn_kwargs, result_event, result_box = item
             sample = fn_kwargs.get('active_sample')
+            # Opt-in browser-GPU offload (Settings → "Use local GPU"); only for run fns that support it.
+            want_gpu = fn_kwargs.pop('_local_gpu', False) and getattr(fn, 'supports_local_gpu', False)
+            if want_gpu:
+                fn_kwargs = {**fn_kwargs, 'local_gpu_fn': self._local_gpu_offload}
             # Only functions built to report phases (e.g. makeSubtileRunFn's
             # run fn, which sets .supports_progress) get a progress_cb — a
             # plain run_inference_fn that doesn't accept the kwarg would
@@ -287,8 +325,9 @@ class ViewerServer:
                 self._set_inference_progress('starting', 'Starting…', sample=sample)
             else:
                 self._set_inference_progress('running', 'Training & running inference…', sample=sample)
-            if getattr(fn, 'supports_cancel', False):
+            if want_gpu or getattr(fn, 'supports_cancel', False):
                 self._cancel_event.clear()
+            if getattr(fn, 'supports_cancel', False):
                 fn_kwargs = {**fn_kwargs, 'cancel_event': self._cancel_event}
             try:
                 result_box['result'] = fn(**fn_kwargs)
@@ -1205,6 +1244,34 @@ class ViewerServer:
                     body = json.dumps({'users': srv.get_active_users(sample_name)}).encode()
                     self._respond(200, body, 'application/json')
 
+                elif parsed.path.startswith('/local_gpu/'):
+                    job = srv._gpu_job_get(qs)
+                    what = parsed.path[len('/local_gpu/'):]
+                    if job is None:
+                        self._respond(404, b'no such job')
+                    elif what == 'meta':
+                        n_ch = int(job['feats'].shape[1])
+                        meta = {k: job[k] for k in ('kind', 'sample', 'key', 'intercept')}
+                        meta.update(n=int(job['nbr'].shape[0]), n_rows=int(job['feats'].shape[0]), S=int(job['nbr'].shape[1]), n_ch=n_ch,
+                                    nq=int(len(job['qs'])), qs=job['qs'].tolist(), coef=job['coef'].tolist(),
+                                    int8=job['feats'].dtype == np.int8)
+                        self._respond(200, json.dumps(meta).encode(), 'application/json')
+                    elif what == 'nbr':
+                        self._respond(200, np.ascontiguousarray(job['nbr'], dtype='<i4').tobytes(), 'application/octet-stream')
+                    elif what == 'cnt':
+                        self._respond(200, np.ascontiguousarray(job['cnt'], dtype=np.uint8).tobytes(), 'application/octet-stream')
+                    elif what == 'feat':
+                        try:
+                            c0, c1 = int(qs['c0'][0]), int(qs['c1'][0])
+                            f = job['feats']
+                            assert 0 <= c0 < c1 <= f.shape[1]
+                        except Exception:
+                            self._respond(400, b'bad channel range')
+                            return
+                        self._respond(200, np.ascontiguousarray(f[:, c0:c1]).tobytes(), 'application/octet-stream')
+                    else:
+                        self._respond(404, b'unknown')
+
                 elif parsed.path == '/inference_progress':
                     body = json.dumps(srv._inference_progress).encode()
                     self._respond(200, body, 'application/json')
@@ -1521,10 +1588,35 @@ class ViewerServer:
                 body = self.rfile.read(n)
                 parsed = urlparse(self.path)
 
+                if parsed.path == '/local_gpu/result':   # raw little-endian float32 probabilities
+                    job = srv._gpu_job_get(parse_qs(parsed.query))
+                    if job is None or len(body) != 4 * job['nbr'].shape[0]:
+                        self._respond(400, b'bad job or result size')
+                        return
+                    job['probs'] = np.frombuffer(body, dtype='<f4').astype(np.float32)
+                    job['done'].set()
+                    self._respond(200, b'ok')
+                    return
+
                 try:
                     data = json.loads(body)
                 except Exception:
                     self._respond(400, b'bad json')
+                    return
+
+                if parsed.path in ('/local_gpu/progress', '/local_gpu/fail'):
+                    job = srv._gpu_job_get(parse_qs(parsed.query))
+                    if job is None:
+                        self._respond(404, b'no such job')
+                        return
+                    if parsed.path == '/local_gpu/fail':
+                        print(f"[local-gpu] browser reported failure: {str(data.get('error'))[:300]}")
+                        job['done'].set()   # probs stays None -> server-side fallback
+                    else:
+                        srv._inference_progress = {**srv._inference_progress, 'phase': 'local_gpu',
+                            'message': str(data.get('message', ''))[:200],
+                            'fraction': data.get('fraction') if isinstance(data.get('fraction'), (int, float)) else None}
+                    self._respond(200, b'ok')
                     return
 
                 if parsed.path == '/click':
@@ -1791,7 +1883,8 @@ class ViewerServer:
                         srv._inference_queue.put_nowait((
                             srv.run_inference_fn,
                             {'strokes_by_sample': srv.strokes_by_sample,
-                             'active_sample': active_sample},
+                             'active_sample': active_sample,
+                             '_local_gpu': bool(isinstance(data, dict) and data.get('local_gpu'))},
                             result_event,
                             result_box,
                         ))
@@ -1853,7 +1946,8 @@ class ViewerServer:
                         srv._inference_queue.put_nowait((
                             srv.run_subtile_inference_fn,
                             {'strokes_by_sample': srv.strokes_by_sample,
-                             'active_sample': active_sample},
+                             'active_sample': active_sample,
+                             '_local_gpu': bool(isinstance(data, dict) and data.get('local_gpu'))},
                             result_event,
                             result_box,
                         ))

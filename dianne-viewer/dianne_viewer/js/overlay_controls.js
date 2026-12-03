@@ -497,10 +497,15 @@ function createOverlayControls({
   // time-based ring estimate already running; polling only overrides the
   // ring when a fraction is actually known.
   let _progressPollTimer = null;
+  let _gpuJobRunning = null;   // id of the local-GPU job this tab is currently serving
 
   function _pollInferenceProgress() {
     fetch(BASE_URL + '/inference_progress').then(r => r.json()).then(p => {
       if (!p || !p.active) return;
+      if (p.phase === 'local_gpu' && p.job && p.job !== _gpuJobRunning) {
+        _gpuJobRunning = p.job;
+        ivRunLocalGpuJob(BASE_URL, p.job, () => !_activeInferenceAbort || _activeInferenceAbort.signal.aborted);
+      }
       const arc   = inferenceLoader.querySelector('#iv-loader-arc');
       const pct   = inferenceLoader.querySelector('#iv-loader-pct');
       const phase = inferenceLoader.querySelector('#iv-loader-phase');
@@ -624,7 +629,7 @@ function createOverlayControls({
       && Object.prototype.hasOwnProperty.call(SAMPLE_SIZES, ACTIVE_SAMPLE);
     const sampleCellCount = hasSampleSize ? Number(SAMPLE_SIZES[ACTIVE_SAMPLE]) : NaN;
     const nCells = Number.isFinite(sampleCellCount) ? sampleCellCount : 5000;
-    const durationMs = nCells * settings.get('inferMsPerCell') / (RUN_USES_GPU ? 3 : 1);
+    const durationMs = nCells * settings.get('inferMsPerCell') / (RUN_USES_GPU || (!HAS_CUDA && settings.get('useLocalGpu')) ? 3 : 1);
     console.log('Running inference on sample "' + ACTIVE_SAMPLE + '" with ' + nCells + ' cells; showing loader for ~' + durationMs.toFixed(0) + ' ms');
     if (runBtn) { runBtn.disabled = true; runBtn.style.opacity = '0.5'; runBtn.style.boxShadow = 'none'; }
     // The about-to-run heatmap will replace predPoints, so any temporary
@@ -640,7 +645,7 @@ function createOverlayControls({
       const resp = await fetch(BASE_URL + endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active_sample: ACTIVE_SAMPLE }),
+        body: JSON.stringify({ active_sample: ACTIVE_SAMPLE, local_gpu: !HAS_CUDA && !!settings.get('useLocalGpu') }),
         signal: _activeInferenceAbort.signal,
       });
       const result = await resp.json();

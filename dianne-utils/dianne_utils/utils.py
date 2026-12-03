@@ -1187,6 +1187,63 @@ def _useGPU(gpu):
         return False
 
 
+def _gpu_fingerprint(arr, *extra):
+    """Cheap content fingerprint (strided sample) used as the browser-side cache key of an offload job."""
+    import hashlib
+    a = np.ascontiguousarray(arr).reshape(-1)
+    h = hashlib.blake2b(a[::max(1, a.size // 200000)].tobytes(), digest_size=8)
+    h.update(repr((arr.shape, str(arr.dtype)) + extra).encode())
+    return h.hexdigest()
+
+def _tile_gpu_job(ad, clf, qs, tsize, R=2, f=1.1):
+    """Local-GPU (WebGPU) job equivalent to dianne_core.inferProbFast: per-tile quantiles over the tiles within
+    f*R*tsize (ball query done here, CPU), then the logistic classifier. Browser returns the probabilities."""
+    from scipy.spatial import KDTree
+    df = ad.to_df()
+    try: cdf = ad.obs[['pxl_row_in_wsi', 'pxl_col_in_wsi']]
+    except KeyError: cdf = ad.obs[['pxl_row_in_fullres', 'pxl_col_in_fullres']]
+    xy = np.ascontiguousarray(cdf.values[:, [1, 0]].astype(float))
+    lists = KDTree(xy).query_ball_point(xy, f * R * tsize)
+    cnt = np.fromiter(map(len, lists), dtype=np.int64, count=len(lists))
+    S = int(cnt.max())
+    assert S <= 255
+    nbr = np.full((len(lists), S), -1, dtype=np.int32)
+    nbr[np.arange(S)[None, :] < cnt[:, None]] = np.concatenate([np.asarray(l, dtype=np.int32) for l in lists])
+    n_ch, nq = df.shape[1], len(qs)
+    stacked = pd.Index([f"{c}_{np.round(q, 2)}" for q in qs for c in df.columns])
+    fi = stacked.get_indexer(clf.feat)
+    if (fi == -1).any(): raise ValueError('clf.feat entries missing from features')
+    w = np.zeros(nq * n_ch, dtype=np.float32)
+    w[fi] = np.asarray(clf.coef_, dtype=np.float32).reshape(-1)
+    feats = np.ascontiguousarray(df.values.astype(np.float32))
+    return dict(kind='tile', feats=feats, nbr=nbr, cnt=cnt.astype(np.uint8), qs=np.asarray(qs, dtype=np.float32),
+                coef=w.reshape(nq, n_ch).T.ravel(), intercept=float(np.asarray(clf.intercept_).reshape(-1)[0]),
+                key=_gpu_fingerprint(feats, 'tile', f, R, tsize), x=xy[:, 0], y=xy[:, 1])
+
+def _subtile_gpu_job(df_features, df_tiles, clf, qs, radius, subgrid, val_range):
+    """Local-GPU job equivalent to subtilegpu.inferSubtileFromFeatures: instead of the dense padded grid, a
+    per-valid-subtile neighbour-row table (-1 = zero padding) over the int8 CTransPath feature rows. None if
+    the features aren't int8 (caller then stays server-side)."""
+    from .subtilegpu import make_disk_offsets
+    arr = df_features.to_numpy()
+    if arr.dtype != np.int8 or val_range is None: return None
+    sg_r, sg_c = subgrid; n_sub = sg_r * sg_c; n_tiles = len(df_tiles)
+    rows, cols = df_tiles['array_row'].to_numpy(), df_tiles['array_col'].to_numpy()
+    r_idx, c_idx = rows - rows.min(), cols - cols.min()
+    fine_r = np.repeat(r_idx, n_sub) * sg_r + np.tile(np.repeat(np.arange(sg_r), sg_c), n_tiles)
+    fine_c = np.repeat(c_idx, n_sub) * sg_c + np.tile(np.tile(np.arange(sg_c), sg_r), n_tiles)
+    order = np.lexsort((fine_c, fine_r))
+    vi, vj = fine_r[order].astype(np.int64), fine_c[order].astype(np.int64)
+    di, dj = make_disk_offsets(radius)
+    idx = np.full(((r_idx.max() + 1) * sg_r + 2 * radius, (c_idx.max() + 1) * sg_c + 2 * radius), -1, dtype=np.int32)
+    idx[fine_r + radius, fine_c + radius] = np.arange(len(fine_r), dtype=np.int32)
+    nbr = idx[vi[:, None] + di[None, :], vj[:, None] + dj[None, :]]
+    scale = val_range / np.iinfo(np.int8).max
+    return dict(kind='subtile', feats=np.ascontiguousarray(arr), nbr=nbr, cnt=np.full(len(vi), len(di), dtype=np.uint8),
+                qs=np.asarray(qs, dtype=np.float32), coef=np.asarray(clf.coef_, dtype=np.float32).reshape(-1) * np.float32(scale),
+                intercept=float(np.asarray(clf.intercept_).reshape(-1)[0]),
+                key=_gpu_fingerprint(arr, 'subtile', radius, subgrid, val_range), vi=vi, vj=vj)
+
 def makeRunFn(patchCoordinates, ads, samples, qs, ts, mpp, PCMA_alpha=0.8, n_jobs=16, R=2, erode=False,
               tile_size=448, patch_size=8, body_overlap=0.25, multiplier=4, alpha_img=0.5, gpu='auto'):
     """Return a run_inference_fn compatible with viewer.create_viewer().
@@ -1212,15 +1269,25 @@ def makeRunFn(patchCoordinates, ads, samples, qs, ts, mpp, PCMA_alpha=0.8, n_job
     Callable suitable for ``run_inference_fn=`` in ``viewer.create_viewer()``.
     """
 
-    def _runfn(*, strokes_by_sample, active_sample):
+    def _runfn(*, strokes_by_sample, active_sample, local_gpu_fn=None):
         clf, _, _ = getClassifierForFromStrokes(
             strokes_by_sample, patchCoordinates, tile_size, body_overlap, patch_size,
             ads, samples, qs, augFunc=PCMA, alpha=PCMA_alpha, seed=0)
         if clf is None:
             return
-        if _useGPU(gpu):
+        p = None
+        if local_gpu_fn is not None and not _useGPU(gpu):   # opt-in, no server CUDA: kernel on the browser's GPU (WebGPU)
+            job = _tile_gpu_job(ads[active_sample], clf, qs, tsize=ts / mpp, R=R)
+            job['sample'] = active_sample
+            p = local_gpu_fn(job)   # None -> browser unavailable/failed -> server-side path below
+            if p is not None:
+                x, y = job['x'], job['y']
+                if erode:
+                    from dianne_core.core import erodePointProbs
+                    p = erodePointProbs(x, y, p, R=R)
+        if p is None and _useGPU(gpu):
             x, y, p = inferProbGPU(ads[active_sample], clf, qs, tsize=ts / mpp, R=R, erode=erode, verbose=False)
-        else:
+        elif p is None:
             x, y, p = inferProbFast(ads[active_sample], clf, qs,
                                      tsize=ts / mpp, R=R, erode=erode, n_jobs=n_jobs, verbose=False)
         xi, yi, pi = interpolatePoints(x, y, p, multiplier=multiplier)
@@ -1229,6 +1296,7 @@ def makeRunFn(patchCoordinates, ads, samples, qs, ts, mpp, PCMA_alpha=0.8, n_job
                     color_low='#FFA500', color_high='#0000FF')
 
     _runfn.uses_gpu = _useGPU(gpu)
+    _runfn.supports_local_gpu = True
     _runfn.tile_size = tile_size
     _runfn.tile_coords = {s: {'x': ads[s].obs['pxl_col_in_wsi'].values, 'y': ads[s].obs['pxl_row_in_wsi'].values} for s in ads.keys()}
     _runfn.sizes = {s: ads[s].shape[0] for s in samples}
@@ -1481,7 +1549,7 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
             print(f'[subtile] WARNING: failed to cache features to {cache_path}: {exc}')
         return df
 
-    def _runfn(*, strokes_by_sample, active_sample, progress_cb=None, cancel_event=None):
+    def _runfn(*, strokes_by_sample, active_sample, progress_cb=None, cancel_event=None, local_gpu_fn=None):
         from .subtilegpu import inferSubtileFromFeatures, build_subtile_table
 
         # Per-call cache so a sample needed for both training (any annotated
@@ -1531,11 +1599,19 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
 
         if cancel_event is not None and cancel_event.is_set():
             raise InferenceCancelled('cancelled before GPU inference')
-        if progress_cb:
-            progress_cb('running_inference', 'Running GPU inference…', fraction=None)
-        y, x, p = inferSubtileFromFeatures(
-            df_features, df_grid[['array_row', 'array_col']], clf,
-            radius=radius, qs=qs, subgrid=subgrid, val_range=val_range, verbose=False)
+        p = None
+        if local_gpu_fn is not None:   # opt-in: run the windowed-quantile kernel on the user's browser GPU (WebGPU)
+            job = _subtile_gpu_job(df_features, df_grid[['array_row', 'array_col']], clf, qs, radius, subgrid, val_range)
+            if job is not None:
+                job['sample'] = active_sample
+                p = local_gpu_fn(job)
+                y, x = job['vi'], job['vj']
+        if p is None:
+            if progress_cb:
+                progress_cb('running_inference', 'Running GPU inference…', fraction=None)
+            y, x, p = inferSubtileFromFeatures(
+                df_features, df_grid[['array_row', 'array_col']], clf,
+                radius=radius, qs=qs, subgrid=subgrid, val_range=val_range, verbose=False)
 
         # min pxl_row/col_in_wsi is the *center* of the top-left tile; its top-left
         # corner (where fine index 0 starts) is ctranspath_ts/2 above/left of that.
@@ -1557,6 +1633,7 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
     # doesn't accept one and would TypeError if it were passed unconditionally.
     _runfn.supports_progress = True
     _runfn.supports_cancel = True
+    _runfn.supports_local_gpu = True
     return _runfn
 
 def loadDataAndPreparePatchesStatic(samples, outsSTQpath, fname='img.data.ctranspath-1.h5ad', samplesToSTQnames=None, L=None, ts=56, mpp=0.25, N=8):
