@@ -36,7 +36,7 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
     probContourThreshold : 0.5,      // "show contours"/"Add" probability cutoff (0-1)
     probContourSigma     : 30,       // Gaussian blur sigma before thresholding, full-res image px
     probContourMinArea   : 5000,     // minimum contour area to keep, full-res image px²
-    enableSubtileInference : false,  // show the "Run subtile" toolbar button (requires server CUDA or "Use local GPU")
+    enableSubtileInference : false,  // show the "Run subtile" toolbar button (GPU if available, else CPU; needs precomputed features without CUDA)
     useLocalGpu        : false,      // no server CUDA: run Run/Run-subtile inference on this browser's GPU (WebGPU)
   }, defaults || {});
 
@@ -63,7 +63,6 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
   // A previously-persisted 'true' from a CUDA-capable server must not silently
   // "enable" the button on a server without CUDA — clamp regardless of source.
   if (_hasCuda || !ivLocalGpuSupported()) vals.useLocalGpu = false;
-  if (!_hasCuda && !vals.useLocalGpu) vals.enableSubtileInference = false;
 
   // Sync the current values to the server-side per-user settings file
   // whenever the Settings panel is closed (§ export user settings).
@@ -82,9 +81,7 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
 
   function set(key, value) {
     if (key === 'useLocalGpu' && (_hasCuda || !ivLocalGpuSupported())) value = false;
-    if (key === 'enableSubtileInference' && !_hasCuda && !vals.useLocalGpu) value = false;
     vals[key] = value;
-    if (key === 'useLocalGpu' && !value && !_hasCuda && vals.enableSubtileInference) set('enableSubtileInference', false);
     try { localStorage.setItem(LS_KEY, JSON.stringify(vals)); } catch (e) {}
     for (const fn of listeners) fn(key, value);
   }
@@ -361,7 +358,7 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
 
     const _gpuOk = !_hasCuda && ivLocalGpuSupported();
     const _gpuCb = _makeCheckbox({ key: 'useLocalGpu', disabled: !_gpuOk });
-    const _subCb = _makeCheckbox({ key: 'enableSubtileInference', disabled: !_hasCuda && !vals.useLocalGpu });
+    const _subCb = _makeCheckbox({ key: 'enableSubtileInference' });
     panel.appendChild(_makeRow(
       'Use local GPU',
       _gpuCb,
@@ -375,11 +372,11 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
     panel.appendChild(_makeRow(
       'Enable subtile inference',
       _subCb,
-      (_hasCuda || vals.useLocalGpu)
-        ? 'Shows a "Run subtile" toolbar button that trains the usual tile-level\n' +
-          'classifier, then runs a finer-grained GPU inference pass per subtile.'
-        : 'Requires CUDA (GPU) on the server process, or "Use local GPU" above.'));
-    onChange(k => { if (k === 'useLocalGpu') { _subCb.disabled = !_hasCuda && !vals.useLocalGpu; _subCb.checked = !!vals.enableSubtileInference; _subCb.style.opacity = _subCb.disabled ? '0.5' : ''; } });
+      'Shows a "Run subtile" toolbar button that trains the classifier on subtile features,\n' +
+      'then runs a finer-grained inference pass per subtile: on the server GPU (CUDA) or "Use local GPU"\n' +
+      'if available, otherwise on server CPUs (~5x slower). Without CUDA the slide\'s subtile\n' +
+      'features must already exist (they are not extracted on CPU).'));
+    if (!_hasCuda) panel.appendChild(_makeHint('No server CUDA: runs on CPUs (or local GPU), needs precomputed features.'));
 
     // ── Probability contours ("show contours" eye button / "Add" button) ───────
     panel.appendChild(_makeSectionHeader('Probability Contours', 'settings-section-probability-contours'));

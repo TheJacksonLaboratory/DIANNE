@@ -629,7 +629,10 @@ function createOverlayControls({
       && Object.prototype.hasOwnProperty.call(SAMPLE_SIZES, ACTIVE_SAMPLE);
     const sampleCellCount = hasSampleSize ? Number(SAMPLE_SIZES[ACTIVE_SAMPLE]) : NaN;
     const nCells = Number.isFinite(sampleCellCount) ? sampleCellCount : 5000;
-    const durationMs = nCells * settings.get('inferMsPerCell') / (RUN_USES_GPU || (!HAS_CUDA && settings.get('useLocalGpu')) ? 3 : 1);
+    const localGpu = !HAS_CUDA && !!settings.get('useLocalGpu');
+    // Subtile on server CPUs (no CUDA, no local GPU) is ~10x slower than the GPU estimate (base/3).
+    const cpuSubtile = endpoint === '/run_subtile_inference' && !HAS_CUDA && !localGpu;
+    const durationMs = nCells * settings.get('inferMsPerCell') * (cpuSubtile ? 100 / 3 : 1 / ((RUN_USES_GPU || localGpu) ? 3 : 1));
     console.log('Running inference on sample "' + ACTIVE_SAMPLE + '" with ' + nCells + ' cells; showing loader for ~' + durationMs.toFixed(0) + ' ms');
     if (runBtn) { runBtn.disabled = true; runBtn.style.opacity = '0.5'; runBtn.style.boxShadow = 'none'; }
     // The about-to-run heatmap will replace predPoints, so any temporary

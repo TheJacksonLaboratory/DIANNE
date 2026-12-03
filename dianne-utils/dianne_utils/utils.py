@@ -1500,6 +1500,9 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
                 progress_cb('features_cached', f'Using cached features for {sample}', fraction=1.0)
             return pd.read_parquet(cache_path)
         # print(f'[subtile] no cached features at {cache_path}; extracting...')
+        if not _useGPU('auto'):   # CTransPath extraction on CPUs takes hours per slide: fail fast instead
+            raise RuntimeError(f'Subtile features for {sample} are not precomputed and the server has no CUDA; '
+                               f'extract them on a GPU node first (expected {cache_path}).')
         if progress_cb:
             progress_cb('computing_features',
                         f'Computing image features for {sample} (first run only, ~30s)…',
@@ -1608,7 +1611,7 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
                 y, x = job['vi'], job['vj']
         if p is None:
             if progress_cb:
-                progress_cb('running_inference', 'Running GPU inference…', fraction=None)
+                progress_cb('running_inference', f"Running {'GPU' if _useGPU('auto') else 'CPU'} inference…", fraction=None)
             y, x, p = inferSubtileFromFeatures(
                 df_features, df_grid[['array_row', 'array_col']], clf,
                 radius=radius, qs=qs, subgrid=subgrid, val_range=val_range, verbose=False)

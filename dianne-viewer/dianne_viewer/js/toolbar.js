@@ -805,7 +805,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
   // decided once at toolbar-build time.
   if (runSubtileInferenceOptions && typeof runSubtileInferenceOptions.onRun === 'function') {
     const subtileRunBtn = document.createElement('button');
-    subtileRunBtn.title = 'Train classifier & run subtile inference on active sample (GPU)';
+    subtileRunBtn.title = 'Train classifier & run subtile inference on active sample (GPU if available, else CPU)';
     subtileRunBtn.textContent = 'Run subtile';
     subtileRunBtn.dataset.demoId = 'run-subtile-inference-btn';
     subtileRunBtn.style.cssText = _btnCss + ';font-size:11px;white-space:nowrap;';
