@@ -12,6 +12,16 @@ import dianne_viewer as viewer
 import numpy as np
 import pandas as pd
 
+def saveAllTissueSamplesGTEX(tissue='pancreas'):
+    pdir = f'/projects/activities/komp-histopath/USERS/domans/GTEX-normal-slides/results-batch-{tissue}'
+    all_samples = sorted([s for s in os.listdir(pdir) if not 'pipeline' in s])
+    projectDir = '/projects/activities/komp-histopath'
+    infPath = f'{projectDir}/USERS/domans/subtile-inference/GTEX'
+    with open(f'{infPath}/all_{tissue}_samples.txt', 'w') as tf:
+        tf.write('\n'.join(all_samples))
+    print(len(all_samples))
+    return all_samples
+
 def runGTEX(tissue='pancreas', load_features=False, F=2, seed=0, limit=None):
 
     dianne.setNotebookWidth(100)
