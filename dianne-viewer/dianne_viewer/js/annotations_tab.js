@@ -554,10 +554,10 @@ function createAnnotationsTab({ container, annotations, annotationsCanvas, getAc
     meta.appendChild(statusRow);
     row.appendChild(meta);
 
-    row.addEventListener('click', () => {
-      annotationsCanvas.setSelected(ann.id);
-      annotationsCanvas.panZoomTo(ann);
-    });
+    const _activate = () => { annotationsCanvas.setSelected(ann.id); annotationsCanvas.panZoomTo(ann); };
+    row.addEventListener('click', _activate);
+    // Clicks on inner controls stopPropagation, so select via capture phase.
+    row.addEventListener('click', e => { if (e.target !== row) _activate(); }, true);
     return row;
   }
 
@@ -621,9 +621,9 @@ function createAnnotationsTab({ container, annotations, annotationsCanvas, getAc
     row.dataset.annId = String(primary.id);
     row.dataset.kind = cls;
     row.addEventListener('contextmenu', e => e.preventDefault());
-    row.addEventListener('click', () => {
-      if (typeof onSelectPosNegStroke === 'function') onSelectPosNegStroke(cls, primary.id);
-    });
+    const _activate = () => { if (typeof onSelectPosNegStroke === 'function') onSelectPosNegStroke(cls, primary.id); };
+    row.addEventListener('click', _activate);
+    row.addEventListener('click', e => { if (e.target !== row) _activate(); }, true);
     const dot = document.createElement('span');
     dot.textContent = '\u25cf';
     dot.style.color = cls === 'negative' ? '#ff5233' : '#22f0ff';
@@ -726,11 +726,40 @@ function createAnnotationsTab({ container, annotations, annotationsCanvas, getAc
   function selectAnnotationRow(kind, id) {
     selectedKind = id != null ? (kind || null) : null;
     selectedRowId = id != null ? id : null;
-    refresh();
+    // Restyle in place (no rebuild) so open dropdowns / focused inputs in a clicked row survive.
+    for (const el of listEl.children) {
+      if (el.dataset.annId === undefined) continue;
+      const sel = id != null && el.dataset.kind === selectedKind && el.dataset.annId === String(id);
+      el.style.border = sel ? ROW_BORDER_SELECTED : '1px solid #333';
+      el.style.background = sel ? ROW_BG_SELECTED : (el.dataset.kind === 'library' ? '#191919' : '#151515');
+    }
     if (id == null) return;
     const rowEl = Array.from(listEl.children).find(el => el.dataset.kind === kind && el.dataset.annId === String(id));
     if (rowEl) rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
+
+  // Up/Down arrows step through the rows (library + positive/negative) and
+  // activate each as if clicked, so the canvas follows. Listens on window in
+  // capture phase so it runs before Jupyter's cell-command handlers; only
+  // active while focus is inside this tab (container is focusable, so row
+  // clicks focus it) and not in a text field.
+  container.tabIndex = -1;
+  container.style.outline = 'none';
+  // Buttons that rebuild the list (status, promote, visibility...) destroy the focused element; reclaim focus.
+  container.addEventListener('click', () => setTimeout(() => { if (!container.contains(document.activeElement)) container.focus({ preventScroll: true }); }, 0), true);
+  window.addEventListener('keydown', e => {
+    if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const t = e.target;
+    if (!(t instanceof Element) || !container.contains(t) || t.closest('textarea,select,[contenteditable]') || t === searchInput) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (t !== container && t.matches('input')) container.focus(); // leave row text fields (commits edits via blur)
+    const rows = Array.from(listEl.children).filter(el => el.dataset.annId !== undefined);
+    if (!rows.length) return;
+    const cur = rows.findIndex(el => el.dataset.kind === selectedKind && el.dataset.annId === String(selectedRowId));
+    const d = e.key === 'ArrowDown' ? 1 : -1;
+    const next = cur < 0 ? (d > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, cur + d));
+    if (next !== cur) rows[next].click();
+  }, true);
 
   // Called by boot.js after annotations are created programmatically (e.g.
   // the overlay controls' "Add" button turning temp contours into draft
