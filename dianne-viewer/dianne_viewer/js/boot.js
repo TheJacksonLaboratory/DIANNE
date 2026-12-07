@@ -552,6 +552,7 @@ const toolbar = createToolbar(root, viewport, draw, BASE_URL,
           }
           const activeSd = strokesBySample[ACTIVE_SAMPLE] || { strokes_positive: [], strokes_negative: [] };
           draw.setStrokes(activeSd.strokes_positive, activeSd.strokes_negative);
+          _refreshAfterDrawChange();
         } else {
           log('Load error: ' + (res.error || 'unknown'));
         }

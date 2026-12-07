@@ -524,6 +524,8 @@ def create_viewer(samples, images, width="100%", height="700px", host=None, port
       raise TypeError('sample_metadata must be a dict[sample] -> dict[str, Any]')
     else:
       sample_metadata = {str(k): (v if isinstance(v, dict) else {}) for k, v in sample_metadata.items()}
+    if not any(sample_metadata.values()):  # none supplied → minimal placeholder so the Metadata tab (and its annotations column) still exists
+      sample_metadata = {s: {'Notes': ''} for s in sample_list}
     sample_metadata_json = _json_for_script(
       {s: sample_metadata.get(s, {}) for s in sample_list}, default=str
     )
