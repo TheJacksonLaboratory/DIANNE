@@ -329,6 +329,8 @@ class ViewerServer:
                 self._cancel_event.clear()
             if getattr(fn, 'supports_cancel', False):
                 fn_kwargs = {**fn_kwargs, 'cancel_event': self._cancel_event}
+            if getattr(fn, 'supports_subtile_cache', False):
+                fn_kwargs = {**fn_kwargs, 'cache_user': self.username}
             try:
                 result_box['result'] = fn(**fn_kwargs)
             except InferenceCancelled:
@@ -552,6 +554,16 @@ class ViewerServer:
         with the field separators used in the file names below."""
         safe = re.sub(r'[^A-Za-z0-9_.-]+', '_', str(value))
         return safe or 'unknown'
+
+    def _clear_subtile_cache(self, samples=None):
+        """Remove this user's {sample}.{user}.subtile-patches.tmp files (all samples by default). Exact paths, not a
+        glob, so another user whose name ends in this one's can't be matched. Never touches other users' files."""
+        user = self._safe_filename_component(self.username)
+        for sample in (self.sample_names if samples is None else samples):
+            try:
+                os.remove(os.path.join(self.annotations_dir, f'{self._safe_filename_component(sample)}.{user}.subtile-patches.tmp'))
+            except OSError:
+                pass
 
     def _class_colors_path(self):
         # Namespaced per user (§ Reset colors) so different annotators keep
@@ -1641,6 +1653,8 @@ class ViewerServer:
                                 neg = list(sample_strokes_data.get('strokes_negative', []))
                                 srv.strokes_by_sample[sample]['strokes_positive'] = pos
                                 srv.strokes_by_sample[sample]['strokes_negative'] = neg
+                                if not pos and not neg:   # Clear all / Clear sample -> drop this user's patch cache
+                                    srv._clear_subtile_cache([sample])
                     else:
                         # Legacy format: single sample strokes
                         next_positive = []
@@ -1658,6 +1672,8 @@ class ViewerServer:
                             sample_strokes['strokes_positive'].extend(next_positive)
                             sample_strokes['strokes_negative'].clear()
                             sample_strokes['strokes_negative'].extend(next_negative)
+                            if not next_positive and not next_negative:
+                                srv._clear_subtile_cache([srv.chosen_sample])
 
                 elif parsed.path == '/choose_sample':
                     sample = data.get('sample') if isinstance(data, dict) else None
@@ -1717,6 +1733,7 @@ class ViewerServer:
                                 if sample in srv.strokes_by_sample and isinstance(sample_strokes, dict):
                                     srv.strokes_by_sample[sample]['strokes_positive'] = list(sample_strokes.get('strokes_positive', []))
                                     srv.strokes_by_sample[sample]['strokes_negative'] = list(sample_strokes.get('strokes_negative', []))
+                        srv._clear_subtile_cache()   # new classifier/annotations loaded -> drop this user's patch cache
                         body = json.dumps({'ok': True, 'strokes_by_sample': drawings or {}}).encode()
                     except Exception as exc:
                         import traceback; traceback.print_exc()

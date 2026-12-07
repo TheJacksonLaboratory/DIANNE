@@ -669,10 +669,51 @@ def getClassifierForFromStrokes(strokes_by_sample, patchCoordinates, tile_size, 
 
     return clf, patchesCDFsMod, annotations
 
+def subtilePatchCachePath(cache_dir, sample, user):
+    """Per-user, per-sample patch cache file; sanitization mirrors ViewerServer._safe_filename_component."""
+    import re
+    f = lambda v: re.sub(r'[^A-Za-z0-9_.-]+', '_', str(v)) or 'unknown'
+    return os.path.join(cache_dir, f'{f(sample)}.{f(user)}.subtile-patches.tmp')
+
+def _patchCacheFp(strokes, extra):
+    import hashlib
+    return hashlib.sha256(json.dumps([strokes.get('strokes_positive', []), strokes.get('strokes_negative', []), extra],
+                                     sort_keys=True, default=str).encode()).hexdigest()
+
+def _patchCacheLoad(path, fp):
+    """(patchesCDFs, annotations) if the file exists and its fingerprint matches, else None. No pickle (allow_pickle=False)."""
+    try:
+        with np.load(path, allow_pickle=False) as z:
+            if str(z['fp']) != fp:
+                return None
+            cols = pd.MultiIndex.from_arrays([z['c0'], z['c1']], names=[n or None for n in z['cn'].tolist()])
+            smp, pat = [str(v) for v in z['sample']], [str(v) for v in z['patch']]
+            df = pd.DataFrame(z['v'], index=pd.MultiIndex.from_arrays([smp, pat], names=['sample', 'patch']), columns=cols)
+            return df, {(a, b): str(c) for a, b, c in zip(smp, pat, z['cls'])}
+    except Exception:
+        return None
+
+def _patchCacheSave(path, fp, df, ann):
+    _arr = lambda x: (lambda v: v.astype(str) if v.dtype == object else v)(np.asarray(x))   # object arrays need pickle
+    tmp = f'{path}.{os.getpid()}.part'
+    try:
+        smp, pat = df.index.get_level_values('sample'), df.index.get_level_values('patch')
+        with open(tmp, 'wb') as f:
+            np.savez(f, fp=fp, v=df.to_numpy(), sample=np.asarray(smp, dtype=str), patch=np.asarray(pat, dtype=str),
+                     cls=np.asarray([ann[(a, b)] for a, b in zip(smp, pat)], dtype=str),
+                     c0=_arr(df.columns.get_level_values(0)), c1=_arr(df.columns.get_level_values(1)),
+                     cn=np.asarray([n or '' for n in df.columns.names], dtype=str))
+        os.chmod(tmp, 0o664)
+        os.replace(tmp, path)
+    except Exception as e:
+        print(f'[subtile] WARNING: failed to write patch cache {path}: {e}')
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
 def getSubtileClassifierForFromStrokes(strokes_by_sample, samples, qs, get_subtile_data_fn,
                                        subtile_size, body_overlap, patch_size,
                                        augFunc=None, alpha=0.8, seed=0, showPatches=False,
-                                       cancel_event=None):
+                                       cancel_event=None, cache_spec_fn=None):
     """Subtile-level analogue of getClassifierForFromStrokes.
 
     getClassifierForFromStrokes trains on tile-level AnnData features, which is a
@@ -689,6 +730,10 @@ def getSubtileClassifierForFromStrokes(strokes_by_sample, samples, qs, get_subti
     get_subtile_data_fn : callable
         sample -> (df_grid_sub, df_feat_sub), as returned by
         dianne_utils.subtilegpu.build_subtile_table for that sample.
+    cache_spec_fn : callable, optional
+        sample -> (cache_path, extra_key) or None. If given, a sample's pre-augmentation patch
+        representation is cached at cache_path, keyed by a hash of its strokes + extra_key, and
+        reused (skipping get_subtile_data_fn) while that hash is unchanged.
     subtile_size : int
         Subtile side length in pixels (e.g. ctranspath_ts / subgrid side).
     patch_size : int
@@ -730,6 +775,13 @@ def getSubtileClassifierForFromStrokes(strokes_by_sample, samples, qs, get_subti
         if cancel_event is not None and cancel_event.is_set():
             raise InferenceCancelled('cancelled while building per-sample training data')
         strokes = strokes_by_sample[sample]
+        spec = cache_spec_fn(sample) if cache_spec_fn else None
+        fp = _patchCacheFp(strokes, spec[1]) if spec else None
+        hit = _patchCacheLoad(spec[0], fp) if spec else None
+        if hit:
+            all_patchesCDFsMod.append(hit[0])
+            all_annotations.update(hit[1])
+            continue
         df_grid_sub, df_feat_sub = get_subtile_data_fn(sample)
 
         dataPS = preparePatchesFromStrokes(strokes, df_grid_sub, tile_size=subtile_size,
@@ -766,6 +818,8 @@ def getSubtileClassifierForFromStrokes(strokes_by_sample, samples, qs, get_subti
         sample_annotations = {(sample, k): 'positive' for k in dataPS['positive']}
         sample_annotations.update({(sample, k): 'negative' for k in dataPS['negative']})
         all_annotations.update(sample_annotations)
+        if spec:
+            _patchCacheSave(spec[0], fp, patchesCDFs_sample, sample_annotations)
 
     if not all_patchesCDFsMod:
         print("No patch representations could be built.")
@@ -1552,7 +1606,7 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
             print(f'[subtile] WARNING: failed to cache features to {cache_path}: {exc}')
         return df
 
-    def _runfn(*, strokes_by_sample, active_sample, progress_cb=None, cancel_event=None, local_gpu_fn=None):
+    def _runfn(*, strokes_by_sample, active_sample, progress_cb=None, cancel_event=None, local_gpu_fn=None, cache_user=None):
         from .subtilegpu import inferSubtileFromFeatures, build_subtile_table
 
         # Per-call cache so a sample needed for both training (any annotated
@@ -1587,13 +1641,27 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
             return build_subtile_table(df_features_, df_grid_, subgrid=subgrid, val_range=val_range,
                                        ctranspath_ts=ctranspath_ts)
 
+        def _cache_spec(sample):
+            # Per-user patch cache; skipped until the sample's features file exists (its stat is part of the key).
+            if not cache_user:
+                return None
+            fp_ = os.path.join(os.path.dirname(imgs[sample]), 'features', f'1-{model}_features.parquet')
+            if not os.path.isfile(fp_):
+                fp_ = _features_cache_path(sample)
+            if not os.path.isfile(fp_):
+                return None
+            st = os.stat(fp_)
+            return subtilePatchCachePath(annotations_dir, sample, cache_user), [
+                fp_, st.st_size, st.st_mtime_ns, F, model, ctranspath_ts, list(subgrid), val_range,
+                subtile_patch_size, body_overlap, [float(q) for q in qs]]
+
         if progress_cb:
             progress_cb('training', 'Training classifier…', fraction=None)
         clf, _, _ = getSubtileClassifierForFromStrokes(
             strokes_by_sample, samples, qs, _get_subtile_data,
             subtile_size=int(round(ctranspath_ts / subgrid[0])), body_overlap=body_overlap,
             patch_size=subtile_patch_size, augFunc=PCMA, alpha=PCMA_alpha, seed=0,
-            cancel_event=cancel_event)
+            cancel_event=cancel_event, cache_spec_fn=_cache_spec)
         if clf is None:
             return
 
@@ -1637,6 +1705,7 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
     _runfn.supports_progress = True
     _runfn.supports_cancel = True
     _runfn.supports_local_gpu = True
+    _runfn.supports_subtile_cache = True   # ViewerServer passes cache_user=<username>
     return _runfn
 
 def loadDataAndPreparePatchesStatic(samples, outsSTQpath, fname='img.data.ctranspath-1.h5ad', samplesToSTQnames=None, L=None, ts=56, mpp=0.25, N=8):
