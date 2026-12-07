@@ -72,6 +72,20 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
     // { name: 'click',         label: '⊕',     title: 'Click to record point' },
   ];
 
+  // Class + color picker for new draw/polygon annotations (hidden for pan and draw+/draw-)
+  let classRow = null, classPicker = null;
+  if (annotationsOptions && annotationsOptions.annotationsCanvas) {
+    const _acc = annotationsOptions.annotationsCanvas;
+    classPicker = createClassPicker({
+      annotations: annotationsOptions.annotations, getSample: annotationsOptions.getActiveSample,
+      onChange: c => _acc.setFreehandMode(c), redraw: () => _acc.redraw(),
+    });
+    classRow = _mkRow();
+    classRow.style.display = 'none';
+    classRow.appendChild(classPicker.el);
+    bar.insertBefore(classRow, toolRow.nextSibling);
+  }
+
   const buttons = {};
   for (const t of tools) {
     const btn = document.createElement('button');
@@ -84,7 +98,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
       // annotationsCanvas 'freehand' tool — must set its mode/tool explicitly,
       // otherwise it keeps whatever internal tool (e.g. 'polygon') was last set.
       if (t.freehandCls !== undefined && annotationsOptions && annotationsOptions.annotationsCanvas) {
-        annotationsOptions.annotationsCanvas.setFreehandMode(t.freehandCls);
+        annotationsOptions.annotationsCanvas.setFreehandMode(classPicker ? classPicker.get() : t.freehandCls);
         annotationsOptions.annotationsCanvas.setTool('freehand');
       } else if (annotationsOptions && annotationsOptions.annotationsCanvas) {
         // pan / draw_positive / draw_negative don't touch annotationsCanvas —
@@ -1196,6 +1210,11 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
     }
     const showDraw = _isDrawTool(name) ? 'flex' : 'none';
     drawRow2.style.display = showDraw;
+    if (classRow) {
+      classRow.style.display = (name === 'pan' || _isDrawTool(name)) ? 'none' : 'flex';
+      classPicker.refresh();
+      annotationsOptions.annotationsCanvas.setFreehandMode(classPicker.get());
+    }
     drawRow3.style.display = showDraw;
     drawRow4.style.display = showDraw;
     if (_isDrawTool(name)) {

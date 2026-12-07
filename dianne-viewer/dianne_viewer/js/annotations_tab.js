@@ -22,6 +22,67 @@
  * annotations). setCheckedIds(ids) — replaces the whole checked set (used by
  * the lasso select tool, see annotations_canvas.js).
  */
+// Deterministic per-class default color (used until the user overrides it
+// with a color swatch), so classes are visually distinguishable
+// on the canvas/minimap without every class needing manual setup.
+const CLASS_PALETTE = ['#53d9ff', '#ffd23f', '#7cff6b', '#ff6bd8', '#ff8c42', '#a58bff', '#6bffe0', '#ff6b6b'];
+function _defaultClassColor(cls) {
+  let h = 0;
+  for (let i = 0; i < cls.length; i++) h = (h * 31 + cls.charCodeAt(i)) >>> 0;
+  return CLASS_PALETTE[h % CLASS_PALETTE.length];
+}
+
+/** Compact class input (custom dropdown of known classes) + per-class color
+ *  swatch, same behavior as the rows of the Annotations tab. Used by the
+ *  toolbar (draw class) and the Get/Add contour import row.
+ *  Returns { el, get(), refresh() }; onChange(cls) fires when the class changes. */
+function createClassPicker({ annotations, getSample, onChange, redraw }) {
+  const el = document.createElement('div');
+  el.style.cssText = 'display:flex;align-items:center;gap:4px;font:10px monospace;color:#ccc;';
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'position:relative;display:inline-block;';
+  const inp = document.createElement('input');
+  inp.value = 'unclassified'; inp.placeholder = 'class'; inp.autocomplete = 'off'; inp.title = 'Annotation class';
+  inp.style.cssText = 'width:80px;background:#111;border:1px solid #333;border-radius:3px;color:#9de0f5;font:10px monospace;';
+  const dd = document.createElement('div');
+  dd.style.cssText = 'display:none;position:absolute;top:100%;left:0;z-index:20;background:#181818;border:1px solid #444;border-radius:4px;max-height:140px;overflow-y:auto;min-width:100px;box-shadow:0 2px 6px rgba(0,0,0,.5);';
+  const col = document.createElement('input');
+  col.type = 'color';
+  col.style.cssText = 'width:18px;height:18px;border:none;background:none;cursor:pointer;padding:0;';
+  const get = () => inp.value.trim() || 'unclassified';
+  function sync() {
+    const c = get();
+    col.title = 'Color for class "' + c + '"';
+    col.value = annotations.getClassColor(c) || _defaultClassColor(c);
+    if (!annotations.getClassColor(c)) annotations.setClassColor(getSample(), c, col.value, true);
+  }
+  function openDd() {
+    dd.innerHTML = '';
+    const classes = annotations.knownClasses(getSample());
+    if (!classes.length) { dd.style.display = 'none'; return; }
+    for (const cls of classes) {
+      const o = document.createElement('div');
+      o.textContent = cls;
+      o.style.cssText = 'padding:3px 6px;font:10px monospace;color:#ddd;cursor:pointer;white-space:nowrap;';
+      o.addEventListener('mouseenter', () => o.style.background = '#2a2a2a');
+      o.addEventListener('mouseleave', () => o.style.background = 'transparent');
+      o.addEventListener('mousedown', e => { e.preventDefault(); inp.value = cls; dd.style.display = 'none'; inp.dispatchEvent(new Event('change')); });
+      dd.appendChild(o);
+    }
+    dd.style.display = 'block';
+  }
+  inp.addEventListener('focus', openDd);
+  inp.addEventListener('click', openDd);
+  inp.addEventListener('blur', () => { dd.style.display = 'none'; });
+  inp.addEventListener('change', () => { inp.value = get(); sync(); if (onChange) onChange(get()); });
+  col.addEventListener('input', () => { annotations.setClassColor(getSample(), get(), col.value, true); if (redraw) redraw(); });
+  col.addEventListener('change', () => { annotations.setClassColor(getSample(), get(), col.value); if (redraw) redraw(); });
+  wrap.append(inp, dd);
+  el.append(wrap, col);
+  sync();
+  return { el, get, refresh: sync };
+}
+
 function createAnnotationsTab({ container, annotations, annotationsCanvas, getActiveSample, viewport, settings, log, getPosNegCounts, getPosNegStrokes, onDeletePosNegStroke, onImportPosNegToAnnotation, onSelectPosNegStroke, modalHelpers }) {
   container.style.padding = '6px';
   container.style.gap = '6px';
@@ -46,16 +107,6 @@ function createAnnotationsTab({ container, annotations, annotationsCanvas, getAc
   let selectedRowId = null;
   const ROW_BORDER_SELECTED = '2px solid #ffd23f';
   const ROW_BG_SELECTED = '#332b0f';
-
-  // Deterministic per-class default color (used until the user overrides it
-  // with the per-row color swatch), so classes are visually distinguishable
-  // on the canvas/minimap without every class needing manual setup.
-  const CLASS_PALETTE = ['#53d9ff', '#ffd23f', '#7cff6b', '#ff6bd8', '#ff8c42', '#a58bff', '#6bffe0', '#ff6b6b'];
-  function _defaultClassColor(cls) {
-    let h = 0;
-    for (let i = 0; i < cls.length; i++) h = (h * 31 + cls.charCodeAt(i)) >>> 0;
-    return CLASS_PALETTE[h % CLASS_PALETTE.length];
-  }
 
   // ── toolbar: search / filter / sort ────────────────────────────────────
   const bar = document.createElement('div');
@@ -557,7 +608,7 @@ function createAnnotationsTab({ container, annotations, annotationsCanvas, getAc
     const _activate = () => { annotationsCanvas.setSelected(ann.id); annotationsCanvas.panZoomTo(ann); };
     row.addEventListener('click', _activate);
     // Clicks on inner controls stopPropagation, so select via capture phase.
-    row.addEventListener('click', e => { if (e.target !== row) _activate(); }, true);
+    row.addEventListener('click', e => { if (e.target !== row && e.target !== delBtn) _activate(); }, true);
     return row;
   }
 
@@ -623,7 +674,7 @@ function createAnnotationsTab({ container, annotations, annotationsCanvas, getAc
     row.addEventListener('contextmenu', e => e.preventDefault());
     const _activate = () => { if (typeof onSelectPosNegStroke === 'function') onSelectPosNegStroke(cls, primary.id); };
     row.addEventListener('click', _activate);
-    row.addEventListener('click', e => { if (e.target !== row) _activate(); }, true);
+    row.addEventListener('click', e => { if (e.target !== row && e.target !== delBtn) _activate(); }, true);
     const dot = document.createElement('span');
     dot.textContent = '\u25cf';
     dot.style.color = cls === 'negative' ? '#ff5233' : '#22f0ff';

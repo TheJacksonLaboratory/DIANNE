@@ -227,8 +227,19 @@ function createOverlayControls({
     }
   }
 
+  // Class + color picker for Add, inline, left of Get; shown only while contours are previewed
+  const contourClassPicker = createClassPicker({
+    annotations, getSample: ACTIVE_SAMPLE_REF, redraw: () => { try { drawContourLayer(); } catch (e) {} },
+  });
+  const contourClassRow = contourClassPicker.el;
+  contourClassRow.style.display = 'none';
+  if (contourShowBtn) overlayControls.insertBefore(contourClassRow, contourShowBtn);
+  else overlayControls.appendChild(contourClassRow);
+
   function drawContourLayer() {
     contourCtx.clearRect(0, 0, contourLayer.width, contourLayer.height);
+    contourClassRow.style.display = (contoursVisible && contourGeoJSON) ? 'flex' : 'none';
+    if (contoursVisible && contourGeoJSON) contourClassPicker.refresh();
     if (!contoursVisible || !contourGeoJSON) return;
     const feats = contourGeoJSON.features || [];
     // Draw the highlighted contour (if any) last so it renders on top of
@@ -379,7 +390,7 @@ function createOverlayControls({
       if (!coords) continue;
       const rings = coords.filter(r => r && r.length >= 3).map(ring => ring.map(c => ({ x: c[0], y: c[1] })));
       if (!rings.length) continue;
-      const ann = annotations.makeAnnotation({ sample, rings, cls: 'positive' });
+      const ann = annotations.makeAnnotation({ sample, rings, cls: contourClassPicker.get() });
       annotations.recomputeMetrics(ann);
       anns.push(ann);
     }

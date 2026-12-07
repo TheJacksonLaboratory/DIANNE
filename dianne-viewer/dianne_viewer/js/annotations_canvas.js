@@ -1306,7 +1306,7 @@ function createAnnotationsCanvas({ container, viewport, annotations, getActiveSa
   function finishPolygon() {
     if (polyPoints.length < 3) { polyPoints = []; redraw(); return; }
     const sample = getActiveSample();
-    const ann = annotations.makeAnnotation({ sample, rings: [_maybeSimplify(_closeRing(polyPoints))] });
+    const ann = annotations.makeAnnotation({ sample, rings: [_maybeSimplify(_closeRing(polyPoints))], cls: freehandCls });
     annotations.addAnnotation(sample, 'library', ann);
     polyPoints = [];
     redraw();
