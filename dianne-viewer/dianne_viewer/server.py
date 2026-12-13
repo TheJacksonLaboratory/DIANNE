@@ -1288,6 +1288,13 @@ class ViewerServer:
                     body = json.dumps(srv._inference_progress).encode()
                     self._respond(200, body, 'application/json')
 
+                elif parsed.path == '/roi_status':   # temporary ROI cache of this user for ?sample=
+                    roi_api = getattr(srv.run_subtile_inference_fn, 'roi', None)
+                    meta = roi_api.status(sample_name, srv.username) if roi_api and sample_name in srv.sample_names else None
+                    body = json.dumps({'ok': roi_api is not None, 'meta': meta,
+                                       'limits': getattr(roi_api, 'limits', None)}).encode()
+                    self._respond(200, body, 'application/json')
+
                 elif parsed.path == '/stop':
                     srv._stopped = True  # signal immediately so _has_active_viewer sees it
                     self._respond(200, b'{}', 'application/json')
@@ -1959,11 +1966,13 @@ class ViewerServer:
                     )
                     result_event = threading.Event()
                     result_box   = {}
+                    use_roi = bool(isinstance(data, dict) and data.get('roi'))   # train/infer on the cached temporary ROI
                     try:
                         srv._inference_queue.put_nowait((
                             srv.run_subtile_inference_fn,
                             {'strokes_by_sample': srv.strokes_by_sample,
                              'active_sample': active_sample,
+                             **({'roi': True} if use_roi else {}),
                              '_local_gpu': bool(isinstance(data, dict) and data.get('local_gpu'))},
                             result_event,
                             result_box,
@@ -2078,6 +2087,39 @@ class ViewerServer:
                         traceback.print_exc()
                         body = json.dumps({'ok': False, 'error': str(exc)}).encode()
                         self._respond(200, body, 'application/json')
+                    return
+
+                elif parsed.path in ('/roi_compute', '/roi_clear'):
+                    roi_api = getattr(srv.run_subtile_inference_fn, 'roi', None)
+                    out = {'ok': False, 'error': 'ROI not supported'}
+                    sample = data.get('sample') if isinstance(data, dict) else None
+                    if roi_api is not None and sample in srv.sample_names:
+                        try:
+                            if parsed.path == '/roi_clear':
+                                roi_api.clear(sample, srv.username)
+                                out = {'ok': True}
+                            else:
+                                box = [float(v) for v in data['box']]
+                                kw = dict(active_sample=sample, box=box, tile_px=float(data['tile_px']),
+                                          in_mpp=float(data['in_mpp']), target_mpp=float(data['target_mpp']),
+                                          image=srv.images.get(sample),
+                                          max_px=int(data.get('max_px') or 0) or None, max_resized=int(data.get('max_resized') or 0) or None)
+                                result_event, result_box = threading.Event(), {}
+                                srv._inference_queue.put_nowait((roi_api.compute, kw, result_event, result_box))
+                                result_event.wait()
+                                if result_box.get('cancelled'):
+                                    out = {'ok': False, 'cancelled': True, 'error': 'Cancelled by user'}
+                                elif 'error' in result_box:
+                                    out = {'ok': False, 'error': str(result_box['error'])}
+                                else:
+                                    out = {'ok': True, 'meta': result_box['result']}
+                        except queue.Full:
+                            out = {'ok': False, 'error': 'inference already running'}
+                        except Exception as exc:
+                            out = {'ok': False, 'error': str(exc)}
+                    elif roi_api is not None:
+                        out = {'ok': False, 'error': 'unknown sample'}
+                    self._respond(200, json.dumps(out).encode(), 'application/json')
                     return
 
                 elif parsed.path == '/cancel_inference':

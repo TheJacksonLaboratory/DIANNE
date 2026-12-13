@@ -135,6 +135,12 @@ class PyramidImage:
 
         return self._to_jpeg(rgb, quality=quality)
 
+    def read_region_rgb(self, x0: int, y0: int, x1: int, y1: int) -> np.ndarray:
+        """Level-0 region [y0:y1, x0:x1] as (h, w, 3) uint8 RGB (any RGB-backed format: OME-TIFF, Zarr, DICOM, SVS...)."""
+        arr = self._z["0"]
+        a = arr[y0:y1, x0:x1, :3] if self._channels_last else np.moveaxis(arr[:3, y0:y1, x0:x1], 0, -1)
+        return np.ascontiguousarray(a)
+
     # ── helpers ───────────────────────────────────────────────────────────────
 
     def _to_jpeg(self, rgb: np.ndarray, quality: int = 85) -> bytes:

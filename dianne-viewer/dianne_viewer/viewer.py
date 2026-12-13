@@ -259,7 +259,8 @@ def create_viewer(samples, images, width="100%", height="700px", host=None, port
         finer-grained GPU subtile inference pass (see dianne_utils.utils.makeSubtileRunFn).
         When provided, a "Run subtile" toolbar button becomes available, gated by the
         "Enable subtile inference" Settings-panel checkbox (itself only enable-able
-        when the server process has CUDA available).
+        when the server process has CUDA available). If omitted, an ROI-only function is
+        created automatically (ROI toolbar button + "Run ROI subtile", no whole-slide run).
     run_search_fn : optional Python callable
         If provided, a "Search" toolbar button appears next to the ▶ Run button.
         When clicked the viewer flushes strokes, then calls::
@@ -403,6 +404,18 @@ def create_viewer(samples, images, width="100%", height="700px", host=None, port
     if not _save_root.is_absolute():
       _save_root = Path.cwd() / _save_root
     annotations_dir = str((_save_root / '.dianne_annotations').resolve())
+
+    # No subtile fn given: provide an ROI-only one (ROI button + "Run ROI subtile"; no whole-slide "Run subtile"),
+    # trained on the viewer's own annotations with default quantiles.
+    if run_subtile_inference_fn is None:
+      try:
+        import numpy as _np
+        from dianne_utils.utils import makeSubtileRunFn
+        run_subtile_inference_fn = makeSubtileRunFn(None, None, [], _np.linspace(0.05, 0.95, 10).round(2), None, None, {},
+                                                    annotations_dir=annotations_dir)
+        run_subtile_inference_fn.roi_only = True
+      except Exception as _e:
+        print(f'[DIANNE] ROI tool unavailable (could not build subtile run function): {_e}')
 
     current_user = _resolve_username(username)
 
@@ -732,6 +745,7 @@ def create_viewer(samples, images, width="100%", height="700px", host=None, port
       'local_gpu.js',
       'settings.js',
       'toolbar.js',
+      'roi.js',
       'demo.js',
       # Extracted UI modules (Part 1b refactor)
       'scalebar.js',
@@ -785,6 +799,8 @@ def create_viewer(samples, images, width="100%", height="700px", host=None, port
       meta                 = meta_json,
       has_run_inference    = 'true' if run_inference_fn is not None else 'false',
       has_run_subtile_inference = 'true' if run_subtile_inference_fn is not None else 'false',
+      roi_only             = 'true' if getattr(run_subtile_inference_fn, 'roi_only', False) else 'false',
+      has_roi              = 'true' if getattr(run_subtile_inference_fn, 'roi', None) is not None else 'false',
       has_run_search       = 'true' if run_search_fn is not None else 'false',
       has_cuda             = 'true' if has_cuda else 'false',
       cpu_cores            = str(_cpu_cores()),

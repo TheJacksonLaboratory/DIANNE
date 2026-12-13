@@ -626,7 +626,7 @@ function createOverlayControls({
     return points.length;
   }
 
-  async function _runInferenceRequest(endpoint, runBtn) {
+  async function _runInferenceRequest(endpoint, runBtn, extra) {
     const ACTIVE_SAMPLE = ACTIVE_SAMPLE_REF();
     // 1. Flush current strokes to server
     try {
@@ -639,7 +639,7 @@ function createOverlayControls({
     const hasSampleSize = SAMPLE_SIZES
       && Object.prototype.hasOwnProperty.call(SAMPLE_SIZES, ACTIVE_SAMPLE);
     const sampleCellCount = hasSampleSize ? Number(SAMPLE_SIZES[ACTIVE_SAMPLE]) : NaN;
-    const nCells = Number.isFinite(sampleCellCount) ? sampleCellCount : 5000;
+    const nCells = extra && extra.roi ? 1000 : Number.isFinite(sampleCellCount) ? sampleCellCount : 5000;
     const localGpu = !HAS_CUDA && !!settings.get('useLocalGpu');
     // Subtile on server CPUs (no CUDA, no local GPU) is ~10x slower than the GPU estimate (base/3).
     const cpuSubtile = endpoint === '/run_subtile_inference' && !HAS_CUDA && !localGpu;
@@ -659,7 +659,7 @@ function createOverlayControls({
       const resp = await fetch(BASE_URL + endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active_sample: ACTIVE_SAMPLE, local_gpu: !HAS_CUDA && !!settings.get('useLocalGpu') }),
+        body: JSON.stringify({ active_sample: ACTIVE_SAMPLE, local_gpu: !HAS_CUDA && !!settings.get('useLocalGpu'), ...(extra || {}) }),
         signal: _activeInferenceAbort.signal,
       });
       const result = await resp.json();
@@ -692,9 +692,28 @@ function createOverlayControls({
   // classifier training + inference granularity differs (see
   // dianne_utils.utils.makeSubtileRunFn / the "Run subtile" toolbar button,
   // gated by the "Enable subtile inference" Settings-panel checkbox).
-  function runSubtileInference(runBtn) {
+  function runSubtileInference(runBtn, extra) {   // extra {roi:true}: train/infer on the cached temporary ROI only
     if (!HAS_RUN_SUBTILE_INFERENCE) return;
-    return _runInferenceRequest('/run_subtile_inference', runBtn);
+    return _runInferenceRequest('/run_subtile_inference', runBtn, extra);
+  }
+
+  // POST /roi_compute (see roi.js): same loader / Esc-cancel as a run. Resolves to the server's JSON ({ok, meta|error|cancelled}).
+  async function computeRoi(payload) {
+    showLoader(30000);
+    toolbar.setInputLocked(true);
+    log('Computing ROI features… (Esc to cancel)');
+    _activeInferenceAbort = new AbortController();
+    try {
+      const r = await fetch(BASE_URL + '/roi_compute', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                         body: JSON.stringify(payload), signal: _activeInferenceAbort.signal });
+      return await r.json();
+    } catch (err) {
+      return { ok: false, cancelled: !!(err && err.name === 'AbortError'), error: String(err) };
+    } finally {
+      hideLoader();
+      _activeInferenceAbort = null;
+      toolbar.setInputLocked(false);
+    }
   }
 
   // Search: re-train the classifier on the latest +/- annotations (across
@@ -791,6 +810,7 @@ function createOverlayControls({
     hideLoader,
     runInference,
     runSubtileInference,
+    computeRoi,
     runSearch,
     clearPredPoints: () => { predPoints = []; },
     drawContourLayer,

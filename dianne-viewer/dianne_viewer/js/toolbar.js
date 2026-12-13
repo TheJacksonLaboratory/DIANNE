@@ -1591,5 +1591,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
     setMonoActive,
     setSecChVisible,
     checkActiveUsers,
+    // Insert an extra button row right after the save/run row (or at the end if that row is absent).
+    addRow: (el) => bar.insertBefore(el, _saveRow.parentNode === bar ? _saveRow.nextSibling : null),
   };
 }

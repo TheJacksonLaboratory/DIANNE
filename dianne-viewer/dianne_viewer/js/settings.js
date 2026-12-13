@@ -37,6 +37,8 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
     probContourSigma     : 30,       // Gaussian blur sigma before thresholding, full-res image px
     probContourMinArea   : 5000,     // minimum contour area to keep, full-res image px²
     enableSubtileInference : false,  // show the "Run subtile" toolbar button (GPU if available, else CPU; needs precomputed features without CUDA)
+    roiMaxPx           : 5000,       // risky: max ROI frame side, level-0 px
+    roiMaxResizedPx    : 8000,       // risky: max side of the ROI after resizing to the target mpp
     useLocalGpu        : false,      // no server CUDA: run Run/Run-subtile inference on this browser's GPU (WebGPU)
   }, defaults || {});
 
@@ -448,6 +450,20 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
       'draw-time setting, since one image px is a tiny fraction of a screen px\n' +
       'once zoomed out.'));
     panel.appendChild(_makeHint('Aggressive: 100–300 px  •  Conservative: 10–30 px'));
+
+    // ── Risky ────────────────────────────────────────────────────────────────────
+    panel.appendChild(_makeSectionHeader('Risky', 'settings-section-risky'));
+    panel.appendChild(_makeRow(
+      'ROI max frame (px)',
+      _makeNumber({ key: 'roiMaxPx', min: 256, max: 20000, step: 500 }),
+      'Largest ROI frame side, in full-resolution pixels. Larger frames need much more RAM and time\n' +
+      'to resize, extract features, and infer. The server hard-caps this at 20 000.'));
+    panel.appendChild(_makeRow(
+      'ROI max resized (px)',
+      _makeNumber({ key: 'roiMaxResizedPx', min: 256, max: 20000, step: 500 }),
+      'Largest side of the ROI after resizing to the target mpp (limits upscaling, i.e. how small the\n' +
+      'target mpp can be). Held in RAM as RGB: 8000² ≈ 190 MB, 20 000² ≈ 1.2 GB (plus copies).'));
+    panel.appendChild(_makeHint('Can exhaust memory / take very long — raise with care'));
 
     // ── Sticky footer with reset button ────────────────────────────────────────
     const footer = document.createElement('div');

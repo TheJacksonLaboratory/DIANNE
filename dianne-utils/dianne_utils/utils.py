@@ -1606,8 +1606,16 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
             print(f'[subtile] WARNING: failed to cache features to {cache_path}: {exc}')
         return df
 
-    def _runfn(*, strokes_by_sample, active_sample, progress_cb=None, cancel_event=None, local_gpu_fn=None, cache_user=None):
+    def _runfn(*, strokes_by_sample, active_sample, progress_cb=None, cancel_event=None, local_gpu_fn=None, cache_user=None, roi=False):
         from .subtilegpu import inferSubtileFromFeatures, build_subtile_table
+        from .roi import roiDir, roiStatus
+
+        # roi=True: train + infer on the cached temporary ROI of active_sample only (see dianne_utils.roi)
+        rdir = roiDir(annotations_dir, active_sample, cache_user) if roi else None
+        rmeta = roiStatus(rdir) if roi else None
+        if roi and rmeta is None:
+            raise RuntimeError(f'No computed ROI data for {active_sample}; compute it with the ROI button first.')
+        cts = rmeta['ts0'] if roi else ctranspath_ts   # tile side, level-0 px
 
         # Per-call cache so a sample needed for both training (any annotated
         # sample) and inference (active_sample) isn't loaded/extracted twice.
@@ -1615,10 +1623,13 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
 
         def _get_grid(sample):
             if sample not in grid_cache:
-                grid_cache[sample] = _load_subtile_grid(imgs[sample], F=F, model=model)
+                grid_cache[sample] = pd.read_csv(os.path.join(rdir, 'features', f'false-1-{model}_features.tsv.gz'), index_col=0) \
+                    if roi else _load_subtile_grid(imgs[sample], F=F, model=model)
             return grid_cache[sample]
 
         def _get_features(sample, df_grid_, cb):
+            if sample not in feat_cache and roi:
+                feat_cache[sample] = pd.read_parquet(os.path.join(rdir, 'features', f'1-{model}_features.parquet'))
             if sample not in feat_cache:
                 # Preferred: precomputed features in the sample directory.
                 sd_path = os.path.join(os.path.dirname(imgs[sample]), 'features', f'1-{model}_features.parquet')
@@ -1638,12 +1649,16 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
             # cancellable via cancel_event even though it's not reported.
             df_grid_ = _get_grid(sample)
             df_features_ = _get_features(sample, df_grid_, cb=progress_cb if sample == active_sample else None)
-            return build_subtile_table(df_features_, df_grid_, subgrid=subgrid, val_range=val_range,
-                                       ctranspath_ts=ctranspath_ts)
+            gs, fs = build_subtile_table(df_features_, df_grid_, subgrid=subgrid, val_range=val_range, ctranspath_ts=cts)
+            if roi:   # drop subtiles in the white padding beyond the frame (ragged right/bottom edge)
+                bx0, by0, bx1, by1 = rmeta['box']
+                keep = ((gs['x'] >= bx0) & (gs['x'] < bx1) & (gs['y'] >= by0) & (gs['y'] < by1)).to_numpy()
+                gs, fs = gs[keep], fs[keep]
+            return gs, fs
 
         def _cache_spec(sample):
             # Per-user patch cache; skipped until the sample's features file exists (its stat is part of the key).
-            if not cache_user:
+            if not cache_user or roi:
                 return None
             fp_ = os.path.join(os.path.dirname(imgs[sample]), 'features', f'1-{model}_features.parquet')
             if not os.path.isfile(fp_):
@@ -1658,11 +1673,13 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
         if progress_cb:
             progress_cb('training', 'Training classifier…', fraction=None)
         clf, _, _ = getSubtileClassifierForFromStrokes(
-            strokes_by_sample, samples, qs, _get_subtile_data,
-            subtile_size=int(round(ctranspath_ts / subgrid[0])), body_overlap=body_overlap,
+            strokes_by_sample, [active_sample] if roi else samples, qs, _get_subtile_data,
+            subtile_size=int(round(cts / subgrid[0])), body_overlap=body_overlap,
             patch_size=subtile_patch_size, augFunc=PCMA, alpha=PCMA_alpha, seed=0,
             cancel_event=cancel_event, cache_spec_fn=_cache_spec)
         if clf is None:
+            if roi:
+                raise RuntimeError('Cannot train on the ROI: it needs both positive and negative annotations overlapping the ROI frame.')
             return
 
         df_grid = _get_grid(active_sample)
@@ -1691,12 +1708,17 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
         # the usual cell-center convention for a strided/pooled feature grid.
         shy, shx = df_grid[['pxl_row_in_wsi', 'pxl_col_in_wsi']].min(axis=0).values
         sub_r, sub_c = subgrid
-        delta_y, delta_x = ctranspath_ts / sub_r, ctranspath_ts / sub_c
+        delta_y, delta_x = cts / sub_r, cts / sub_c
 
-        return dict(sample=active_sample,
-                    xi=((x.astype(np.float64) + 0.5) * delta_x + shx - ctranspath_ts / 2).tolist(),
-                    yi=((y.astype(np.float64) + 0.5) * delta_y + shy - ctranspath_ts / 2).tolist(),
-                    pi=p.astype(np.float64).tolist(),
+        xi = (x.astype(np.float64) + 0.5) * delta_x + shx - cts / 2
+        yi = (y.astype(np.float64) + 0.5) * delta_y + shy - cts / 2
+        pi = p.astype(np.float64)
+        if roi:   # clip to the frame: tiles are white-padded past its right/bottom edge
+            bx0, by0, bx1, by1 = rmeta['box']
+            k = (xi >= bx0) & (xi < bx1) & (yi >= by0) & (yi < by1)
+            xi, yi, pi = xi[k], yi[k], pi[k]
+
+        return dict(sample=active_sample, xi=xi.tolist(), yi=yi.tolist(), pi=pi.tolist(),
                     delta=delta_x, alpha=0.5, color_low='#FFA500', color_high='#0000FF')
 
     # Tells ViewerServer._inference_loop it's safe to pass a progress_cb kwarg
@@ -1706,6 +1728,23 @@ def makeSubtileRunFn(patchCoordinates, ads, samples, qs, ts, mpp, imgs, PCMA_alp
     _runfn.supports_cancel = True
     _runfn.supports_local_gpu = True
     _runfn.supports_subtile_cache = True   # ViewerServer passes cache_user=<username>
+
+    # ── Temporary ROI (see dianne_utils.roi): server calls these for /roi_* and passes roi=True to _runfn ──────────
+    from types import SimpleNamespace
+    from .roi import roiDir, roiStatus, roiClear, computeROI, MAX_ROI_PX, MAX_RESIZED_PX
+
+    def _roi_compute(*, active_sample, box, tile_px, in_mpp, target_mpp, progress_cb=None, cancel_event=None, cache_user=None, image=None, max_px=None, max_resized=None):
+        if not _useGPU('auto') and progress_cb:
+            progress_cb('computing_features', 'No CUDA: computing ROI features on CPUs (slow for big frames)…', fraction=0.0)
+        return computeROI(imgs.get(active_sample), roiDir(annotations_dir, active_sample, cache_user), box, tile_px, in_mpp, target_mpp,
+                          progress_cb=progress_cb, cancel_event=cancel_event, num_workers=ctranspath_num_workers, image=image,
+                          max_px=max_px, max_resized=max_resized)
+    _roi_compute.supports_progress = _roi_compute.supports_cancel = _roi_compute.supports_subtile_cache = True
+    _runfn.roi = SimpleNamespace(
+        compute=_roi_compute,
+        status=lambda sample, user: roiStatus(roiDir(annotations_dir, sample, user)),
+        clear=lambda sample, user: roiClear(roiDir(annotations_dir, sample, user)),
+        limits=dict(max_px=MAX_ROI_PX, max_resized_px=MAX_RESIZED_PX))
     return _runfn
 
 def loadDataAndPreparePatchesStatic(samples, outsSTQpath, fname='img.data.ctranspath-1.h5ad', samplesToSTQnames=None, L=None, ts=56, mpp=0.25, N=8):

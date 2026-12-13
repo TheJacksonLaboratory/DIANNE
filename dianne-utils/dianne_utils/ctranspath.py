@@ -143,14 +143,14 @@ def extract_features(slide, pos, model, destination, ts,
                 progress_cb(ibatch + 1, num_batches)
     return np.vstack(features)
 
-def extract(df_grid, wsi_file, ts=224, num_workers=8, batch_size=512, progress_cb=None, cancel_event=None):
+def extract(df_grid, wsi_file, ts=224, num_workers=8, batch_size=512, progress_cb=None, cancel_event=None, slide=None):
     model, destination, transform, forward_fn, postprocess_fn = load_model(
         "ctranspath", "/TransPath/ctranspath.pth")
 
     num_images = len(df_grid)
     num_batches = int(np.ceil(num_images / batch_size))
 
-    slide = openslide.open_slide(wsi_file)
+    slide = slide if slide is not None else openslide.open_slide(wsi_file)   # slide: openslide-like override (ROI crops)
 
     features = extract_features(slide, df_grid, model, destination, ts,
                                  batch_size, num_batches, transform, forward_fn,

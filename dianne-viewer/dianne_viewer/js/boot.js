@@ -17,6 +17,8 @@ const SAMPLE_XENIUM_META       = __SAMPLE_XENIUM_META__;
 const SAMPLE_CELLS_META        = __SAMPLE_CELLS_META__;
 const HAS_RUN_INFERENCE        = __HAS_RUN_INFERENCE__;
 const HAS_RUN_SUBTILE_INFERENCE = __HAS_RUN_SUBTILE_INFERENCE__;
+const ROI_ONLY = __ROI_ONLY__;   // auto-created fn: ROI tool only, no whole-slide "Run subtile"
+const HAS_ROI = __HAS_ROI__;   // server's subtile run fn supports temporary ROI data
 const HAS_RUN_SEARCH            = __HAS_RUN_SEARCH__;
 const HAS_CUDA                 = __HAS_CUDA__;
 const CPU_CORES                = __CPU_CORES__;   // server-process usable cores
@@ -193,6 +195,7 @@ settings.onChange(k => { if (k === null || k === 'useLocalGpu') window.__ivPaint
 // _overlayCtrlApi must be declared before createSecondaryLayer because its constructor
 // immediately calls _resizeSecCanvas → getSecondaryFetchEnabled, which closes over this var.
 let _overlayCtrlApi = null;
+let roiTool = null;   // set below when the server supports temporary ROI data
 const secLayer = createSecondaryLayer({
   root, viewport, settings,
   ACTIVE_SAMPLE_REF: () => ACTIVE_SAMPLE,
@@ -511,7 +514,7 @@ const affineAligner = createAffineAligner({
 const toolbar = createToolbar(root, viewport, draw, BASE_URL,
   HAS_RUN_INFERENCE ? { onRun: (btn) => _overlayCtrlApi.runInference(btn) } : null,
   HAS_RUN_SEARCH ? { onRun: (btn) => _overlayCtrlApi.runSearch(btn) } : null,
-  HAS_RUN_SUBTILE_INFERENCE ? { onRun: (btn) => _overlayCtrlApi.runSubtileInference(btn) } : null,
+  (HAS_RUN_SUBTILE_INFERENCE && !ROI_ONLY) ? { onRun: (btn) => _overlayCtrlApi.runSubtileInference(btn) } : null,
   (HAS_SAVE || HAS_LOAD) ? {
     onSave: HAS_SAVE ? async function(name, btn) {
       if (btn) { btn.disabled = true; }
@@ -639,6 +642,14 @@ _overlayCtrlApi = createOverlayControls({
 window.addEventListener('resize', _overlayCtrlApi.resizePredLayer);
 _overlayCtrlApi.resizePredLayer();
 
+// ── Temporary ROI (frame + subtile feature cache; see roi.js) ───────────────
+roiTool = (HAS_ROI && HAS_RUN_SUBTILE_INFERENCE) ? createRoiTool({
+  root, viewport, toolbar, BASE_URL,
+  getSample: () => ACTIVE_SAMPLE,
+  getMpp: () => _getMppForSample(ACTIVE_SAMPLE),
+  overlayApi: _overlayCtrlApi, log, settings,
+}) : null;
+
 // ── Fullscreen ────────────────────────────────────────────────────────────
 createFullscreen({
   overlayControls,
@@ -692,6 +703,7 @@ function setActiveSample(sampleName) {
       if (_metadataPanel) _metadataPanel.refreshTable();
     });
 
+    if (roiTool) roiTool.onSampleChange();
     hoverInteraction.clearSample(sampleName);
     hoverInteraction.setHasTranscripts(!!(SAMPLE_XENIUM_META[sampleName] &&
       SAMPLE_XENIUM_META[sampleName].genes &&
