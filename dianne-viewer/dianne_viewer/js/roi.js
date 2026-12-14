@@ -10,7 +10,7 @@
  * Exposes: createRoiTool(opts) → { onSampleChange }
  */
 function createRoiTool({ root, viewport, toolbar, BASE_URL, getSample, getMpp, overlayApi, log, settings }) {
-  // Limits live in Settings → Risky (server re-checks and hard-caps them)
+  // Limits live in Settings → Experimental (server re-checks and hard-caps them)
   const lim = () => ({ MAX_PX: settings.get('roiMaxPx'), MAX_RESIZED: settings.get('roiMaxResizedPx') });
   const MIN_PX = 32, MIN_TILE_PX = 32, DEF_MPP = 0.25;
   const frames = {};   // sample → {x0,y0,x1,y1} (level-0 px)

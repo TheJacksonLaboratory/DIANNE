@@ -186,6 +186,7 @@ class ViewerServer:
         # /run_inference and /run_subtile_inference requests are serialised
         # through it via a queue (each queue item carries which fn to call).
         self._inference_queue = queue.Queue(maxsize=1)
+        self._rgb_lock, self._rgb_norms, self._rgb_est = threading.Lock(), {}, {}   # display RGB processing (Macenko) state
         self._inference_worker = threading.Thread(
             target=self._inference_loop, daemon=True, name='dianne-inference-worker'
         )
@@ -1117,6 +1118,34 @@ class ViewerServer:
 
     _komp_full_lock = threading.Lock(); _komp_full_cache = {}   # dicts keep insertion order -> LRU
 
+    def _rgb_process(self, mode, sample, image, data, quality):
+        """Display-only RGB tile processing ('macenko_<stq|tcga|gtex>'); unknown mode or failed stain estimate -> tile unchanged.
+        The slide's stain is estimated once from a low-res mosaic (cached per sample), so tiles are consistent."""
+        tgt = mode[8:] if mode.startswith('macenko_') else None
+        if tgt not in ('stq', 'tcga', 'gtex'): return data
+        from dianne_utils import macenko
+        with self._rgb_lock:
+            norm = self._rgb_norms.get(tgt) or self._rgb_norms.setdefault(tgt, macenko.getNormalizer(target=tgt))
+            if sample not in self._rgb_est:
+                try:
+                    big = [i for i, m in image.levels.items() if max(m['shape'][:2]) >= 1024]
+                    lv = min(big, key=lambda i: max(image.levels[i]['shape'][:2])) if big else 0
+                    m = image.levels[lv]; T = image.TILE; mos = np.full((*m['shape'][:2], 3), 255, np.uint8)
+                    for r in range(m['n_tiles_y']):
+                        for c in range(m['n_tiles_x']):
+                            t = cv2.imdecode(np.frombuffer(image.get_tile(lv, r, c), np.uint8), cv2.IMREAD_COLOR)[:, :, ::-1]
+                            blk = mos[r*T:(r+1)*T, c*T:(c+1)*T]; blk[:] = t[:blk.shape[0], :blk.shape[1]]   # edge tiles may come back padded
+                    shift = 255 - int(np.quantile(mos[::4, ::4].ravel(), 0.95))   # same brightness shift as macenko.loadImage
+                    mos = np.clip(mos.astype(np.int16) + shift, 0, 255).astype(np.uint8)
+                    self._rgb_est[sample] = (shift, *norm.estimate(mos))
+                except Exception as e:
+                    print(f'[DIANNE] RGB processing: stain estimate failed for {sample}: {e}'); self._rgb_est[sample] = None
+            est = self._rgb_est[sample]
+        if est is None: return data
+        t = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)[:, :, ::-1]
+        out = norm.transformr(np.clip(t.astype(np.int16) + est[0], 0, 255).astype(np.uint8), est[1], est[2])
+        return cv2.imencode('.jpg', np.ascontiguousarray(out[:, :, ::-1]), [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
+
     def _komp_thumb_url(self, s):
         """Thumbnail URL for a kompframe sample: /komp_thumb if its sidecar exists, else /thumb if loaded in the viewer, else None."""
         q = quote(str(s), safe='')
@@ -1327,6 +1356,7 @@ class ViewerServer:
                             data = image.get_tile(level, row, col)
                         else:
                             data = image.get_tile(level, row, col, quality=quality)
+                        if qs.get('rgb') and not hasattr(image, 'dtype_kind'): data = srv._rgb_process(qs['rgb'][0], sample_name, image, data, quality)
                         self._respond(200, data, 'image/jpeg' if not hasattr(image, 'dtype_kind') else 'image/png')
                     except Exception as e:
                         self._respond(400, str(e).encode())

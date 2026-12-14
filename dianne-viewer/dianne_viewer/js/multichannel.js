@@ -298,7 +298,8 @@ function createMultichannelTiles(tileLayer, baseUrl, meta, viewport, sampleName)
     const ctrl = new AbortController();
     _rgbInflight.set(k, ctrl);
     const sq  = activeSample ? `&sample=${encodeURIComponent(activeSample)}` : '';
-    const url = `${baseUrl}/tile?level=${level}&row=${row}&col=${col}${sq}`;
+    const rgb = settings && settings.get('rgbProcessing') !== 'none' ? `&rgb=${settings.get('rgbProcessing')}` : '';
+    const url = `${baseUrl}/tile?level=${level}&row=${row}&col=${col}${sq}${rgb}`;
     fetch(url, { signal: ctrl.signal })
       .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.blob(); })
       .then(blob => {

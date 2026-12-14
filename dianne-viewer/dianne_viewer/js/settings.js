@@ -24,6 +24,7 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
     tileCacheSize      : 300,        // max image tile blobs held in browser memory
     prefetchBorder     : 1,          // extra tile rows/cols loaded outside viewport
     renderQuality      : 'pixelated',// CSS image-rendering for tile <img> elements
+    rgbProcessing      : 'none',     // server-side RGB tile processing: 'none' | 'macenko_<target>'
     jpegQuality        : 90,         // JPEG compression quality for image tiles (1–95)
     cellCacheSize      : 500,        // max cell JSON tile responses in memory
     maxCellsBoundaries : 25000,      // force dots when visible cell count exceeds this (0 = off)
@@ -37,8 +38,8 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
     probContourSigma     : 30,       // Gaussian blur sigma before thresholding, full-res image px
     probContourMinArea   : 5000,     // minimum contour area to keep, full-res image px²
     enableSubtileInference : false,  // show the "Run subtile" toolbar button (GPU if available, else CPU; needs precomputed features without CUDA)
-    roiMaxPx           : 5000,       // risky: max ROI frame side, level-0 px
-    roiMaxResizedPx    : 8000,       // risky: max side of the ROI after resizing to the target mpp
+    roiMaxPx           : 5000,       // experimental: max ROI frame side, level-0 px
+    roiMaxResizedPx    : 8000,       // experimental: max side of the ROI after resizing to the target mpp
     useLocalGpu        : false,      // no server CUDA: run Run/Run-subtile inference on this browser's GPU (WebGPU)
   }, defaults || {});
 
@@ -451,8 +452,8 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
       'once zoomed out.'));
     panel.appendChild(_makeHint('Aggressive: 100–300 px  •  Conservative: 10–30 px'));
 
-    // ── Risky ────────────────────────────────────────────────────────────────────
-    panel.appendChild(_makeSectionHeader('Risky', 'settings-section-risky'));
+    // ── Experimental ────────────────────────────────────────────────────────────────────
+    panel.appendChild(_makeSectionHeader('Experimental', 'settings-section-experimental'));
     panel.appendChild(_makeRow(
       'ROI max frame (px)',
       _makeNumber({ key: 'roiMaxPx', min: 256, max: 20000, step: 500 }),
@@ -463,7 +464,15 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
       _makeNumber({ key: 'roiMaxResizedPx', min: 256, max: 20000, step: 500 }),
       'Largest side of the ROI after resizing to the target mpp (limits upscaling, i.e. how small the\n' +
       'target mpp can be). Held in RAM as RGB: 8000² ≈ 190 MB, 20 000² ≈ 1.2 GB (plus copies).'));
-    panel.appendChild(_makeHint('Can exhaust memory / take very long — raise with care'));
+    panel.appendChild(_makeRow(
+      'RGB processing',
+      _makeSelect({ key: 'rgbProcessing', options: [
+        ['none', 'None'], ['macenko_stq', 'Macenko STQ'], ['macenko_tcga', 'Macenko TCGA'], ['macenko_gtex', 'Macenko GTEX']] }),
+      'Processes every RGB tile before display. Macenko: stain-normalizes to the chosen reference;\n' +
+      'the slide stain is estimated once from a low-resolution overview. Display only (does not affect\n' +
+      'analysis/features). Slower tile loads.'));
+
+    panel.appendChild(_makeHint('Experimental / risky: large ROI limits can exhaust memory or take very long — raise with care'));
 
     // ── Sticky footer with reset button ────────────────────────────────────────
     const footer = document.createElement('div');

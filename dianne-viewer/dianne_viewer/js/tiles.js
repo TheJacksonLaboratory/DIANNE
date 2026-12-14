@@ -132,7 +132,8 @@ function createTiles(tileLayer, baseUrl, meta, viewport, sampleName = null, sett
 
     const sampleQuery = activeSample == null ? '' : `&sample=${encodeURIComponent(activeSample)}`;
     const qualityQuery = settings ? `&quality=${Math.round(settings.get('jpegQuality'))}` : '';
-    const url = `${baseUrl}/tile?level=${level}&row=${row}&col=${col}${sampleQuery}${qualityQuery}`;
+    const rgbQuery = settings && settings.get('rgbProcessing') !== 'none' ? `&rgb=${settings.get('rgbProcessing')}` : '';
+    const url = `${baseUrl}/tile?level=${level}&row=${row}&col=${col}${sampleQuery}${qualityQuery}${rgbQuery}`;
     fetch(url, { signal: ctrl.signal })
       .then(r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -332,6 +333,7 @@ function createTiles(tileLayer, baseUrl, meta, viewport, sampleName = null, sett
         const q = settings.get('renderQuality');
         for (const [, entry] of cache) entry.img.style.imageRendering = q;
       }
+      if (key === 'rgbProcessing') { clearCache(); scheduleUpdate(viewport.getTransform()); }
       if (key === 'levelSensitivity' || key === null) {
         scheduleUpdate(viewport.getTransform());
       }
