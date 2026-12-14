@@ -17,7 +17,7 @@
  */
 
 function createViewport(container, imageWidth, imageHeight) {
-  const MIN_SCALE = 0.01;
+  const MIN_SCALE = 0.002;
   const MAX_SCALE = 2.0;
 
   let imgWidth = imageWidth;

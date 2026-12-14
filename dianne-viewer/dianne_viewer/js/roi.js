@@ -59,11 +59,12 @@ function createRoiTool({ root, viewport, toolbar, BASE_URL, getSample, getMpp, o
     return h;
   });
 
+  const on = () => !!settings.get('roiEnabled');
   function locked() { return !!metas[cur()]; }
 
   function layout() {
     const f = frames[cur()];
-    if (!f || (!editing && !locked())) { frameEl.style.display = 'none'; return; }
+    if (!on() || !f || (!editing && !locked())) { frameEl.style.display = 'none'; return; }
     const a = viewport.toScreenSpace(f.x0, f.y0), b = viewport.toScreenSpace(f.x1, f.y1);
     frameEl.style.display = 'block';
     frameEl.style.left = a.x + 'px'; frameEl.style.top = a.y + 'px';
@@ -112,6 +113,8 @@ function createRoiTool({ root, viewport, toolbar, BASE_URL, getSample, getMpp, o
 
   // ── status / buttons ──────────────────────────────────────────────────────
   function syncButtons() {
+    row.style.display = on() ? 'flex' : 'none';
+    if (!on()) closeModal();
     const m = metas[cur()];
     runBtn.style.display = m ? '' : 'none';
     roiBtn.style.background = (editing || m) ? 'rgba(255,60,60,0.45)' : 'rgba(255,60,60,0.15)';
@@ -233,6 +236,8 @@ function createRoiTool({ root, viewport, toolbar, BASE_URL, getSample, getMpp, o
   });
   runBtn.addEventListener('click', () => { if (!runBtn.disabled) overlayApi.runSubtileInference(runBtn, { roi: true }); });
 
+  settings.onChange(k => { if (k === 'roiEnabled' || k === null) syncButtons(); });
+  syncButtons();
   refreshStatus();
   return { onSampleChange: () => { editing = !!frames[cur()] && !metas[cur()]; closeModal(); syncButtons(); refreshStatus(); } };
 }

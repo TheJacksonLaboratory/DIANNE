@@ -24,6 +24,7 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
     tileCacheSize      : 300,        // max image tile blobs held in browser memory
     prefetchBorder     : 1,          // extra tile rows/cols loaded outside viewport
     renderQuality      : 'pixelated',// CSS image-rendering for tile <img> elements
+    roiEnabled         : false,      // experimental: show the ROI toolbar button
     rgbProcessing      : 'none',     // server-side RGB tile processing: 'none' | 'macenko_<target>'
     jpegQuality        : 90,         // JPEG compression quality for image tiles (1–95)
     cellCacheSize      : 500,        // max cell JSON tile responses in memory
@@ -454,6 +455,10 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
 
     // ── Experimental ────────────────────────────────────────────────────────────────────
     panel.appendChild(_makeSectionHeader('Experimental', 'settings-section-experimental'));
+    panel.appendChild(_makeRow(
+      'Enable ROI',
+      _makeCheckbox({ key: 'roiEnabled' }),
+      'Shows the ROI toolbar button (draw a frame, compute features, run subtile inference on it only).'));
     panel.appendChild(_makeRow(
       'ROI max frame (px)',
       _makeNumber({ key: 'roiMaxPx', min: 256, max: 20000, step: 500 }),
