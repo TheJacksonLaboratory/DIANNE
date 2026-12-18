@@ -236,10 +236,29 @@ function createOverlayControls({
   if (contourShowBtn) overlayControls.insertBefore(contourClassRow, contourShowBtn);
   else overlayControls.appendChild(contourClassRow);
 
+  // Class picker is shown while contours are previewed, or always when "Export JPEG map" is on
+  function _syncClassRow() {
+    const show = !!settings.get('exportJpegMap') || (contoursVisible && contourGeoJSON);
+    contourClassRow.style.display = show ? 'flex' : 'none';
+    if (show) contourClassPicker.refresh();
+  }
+  settings.onChange((key) => { if (key === null || key === 'exportJpegMap') _syncClassRow(); });
+  _syncClassRow();
+
+  // Save the raw tile/subtile probabilities as {sample}-{class}-map.jpeg (server side, annotations dir)
+  async function _exportJpegMap(ov, sample) {
+    try {
+      const r = await (await fetch(BASE_URL + '/annotations/export_map', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sample, class_name: contourClassPicker.get(), xi: ov.xi, yi: ov.yi, pi: ov.pi,
+                               delta: ov.style.delta }) })).json();
+      log(r.ok ? 'Exported JPEG map: ' + r.path : 'JPEG map export error: ' + (r.error || 'unknown'));
+    } catch (err) { log('JPEG map export failed: ' + err); }
+  }
+
   function drawContourLayer() {
     contourCtx.clearRect(0, 0, contourLayer.width, contourLayer.height);
-    contourClassRow.style.display = (contoursVisible && contourGeoJSON) ? 'flex' : 'none';
-    if (contoursVisible && contourGeoJSON) contourClassPicker.refresh();
+    _syncClassRow();
     if (!contoursVisible || !contourGeoJSON) return;
     const feats = contourGeoJSON.features || [];
     // Draw the highlighted contour (if any) last so it renders on top of
@@ -670,6 +689,7 @@ function createOverlayControls({
         if (result.sample && result.sample !== ACTIVE_SAMPLE) setActiveSampleFn(result.sample);
         const n = _applyOverlayResult(result.overlay, result.sample || ACTIVE_SAMPLE);
         log('Inference complete: ' + n + ' points on ' + (result.sample || ACTIVE_SAMPLE));
+        if (settings.get('exportJpegMap')) await _exportJpegMap(result.overlay, result.sample || ACTIVE_SAMPLE);
       } else {
         log('Inference error: ' + (result.error || 'unknown'));
       }

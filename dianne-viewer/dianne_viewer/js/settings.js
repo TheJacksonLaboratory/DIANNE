@@ -39,6 +39,7 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
     probContourSigma     : 30,       // Gaussian blur sigma before thresholding, full-res image px
     probContourMinArea   : 5000,     // minimum contour area to keep, full-res image px²
     enableSubtileInference : false,  // show the "Run subtile" toolbar button (GPU if available, else CPU; needs precomputed features without CUDA)
+    exportJpegMap      : false,      // experimental: after inference, save {sample}-{class}-map.jpeg (1 px per tile/subtile, grayscale = probability) in the annotations dir
     roiMaxPx           : 5000,       // experimental: max ROI frame side, level-0 px
     roiMaxResizedPx    : 8000,       // experimental: max side of the ROI after resizing to the target mpp
     useLocalGpu        : false,      // no server CUDA: run Run/Run-subtile inference on this browser's GPU (WebGPU)
@@ -459,6 +460,12 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
       'Enable ROI',
       _makeCheckbox({ key: 'roiEnabled' }),
       'Shows the ROI toolbar button (draw a frame, compute features, run subtile inference on it only).'));
+    panel.appendChild(_makeRow(
+      'Export JPEG map',
+      _makeCheckbox({ key: 'exportJpegMap' }),
+      'After each inference run, saves {sample}-{class}-map.jpeg in the annotations directory: one pixel per\n' +
+      'tile/subtile (depending on the run), grayscale: pixel value = probability × 255 (0 = no prediction).\n' +
+      'The class is taken from the class picker next to "Get".'));
     panel.appendChild(_makeRow(
       'ROI max frame (px)',
       _makeNumber({ key: 'roiMaxPx', min: 256, max: 20000, step: 500 }),

@@ -694,6 +694,25 @@ class ViewerServer:
             downsampled_map, fshape, cutoff=cutoff, min_area=min_area,
             downfactor=downfactor, sigma=sigma, annotation_name=annotation_name)
 
+    def export_prob_map(self, sample, class_name, xi, yi, pi, delta):
+        """Save {sample}-{class}-map.jpeg in annotations_dir: 1 pixel per tile/subtile (grid step = delta),
+        grayscale, value = round(255 * probability); grid cells without a point are 0."""
+        xi, yi = np.asarray(xi, float), np.asarray(yi, float)
+        pi = np.clip(np.asarray(pi, float), 0, 1)
+        if not len(xi) or not (len(xi) == len(yi) == len(pi)) or not delta > 0:
+            raise ValueError('no valid points to export')
+        cx, cy = np.rint((xi - xi.min()) / delta).astype(int), np.rint((yi - yi.min()) / delta).astype(int)
+        if (cx.max() + 1) * (cy.max() + 1) > 10**8:
+            raise ValueError('map too large')
+        gray = np.zeros((cy.max() + 1, cx.max() + 1), np.uint8)
+        gray[cy, cx] = np.rint(pi * 255).astype(np.uint8)
+        self._ensure_annotations_dir()
+        s, c = self._safe_filename_component(sample), self._safe_filename_component(class_name or 'unclassified')
+        path = os.path.join(self.annotations_dir, f'{s}-{c}-map.jpeg')
+        if not cv2.imwrite(path, gray, [cv2.IMWRITE_JPEG_QUALITY, 100]):
+            raise IOError('failed to write ' + path)
+        return path
+
     def append_history_log(self, entries):
         """Append transient status-bar messages to this user's persistent
         history log (task.md §9) — one file per user per calendar day (UTC
@@ -1916,6 +1935,17 @@ class ViewerServer:
                         body = json.dumps({'ok': True, 'geojson': geojson}).encode()
                     except Exception as exc:
                         import traceback; traceback.print_exc()
+                        body = json.dumps({'ok': False, 'error': str(exc)}).encode()
+                    self._respond(200, body, 'application/json')
+                    return
+
+                elif parsed.path == '/annotations/export_map':
+                    try:
+                        path = srv.export_prob_map(
+                            data.get('sample'), data.get('class_name'), data.get('xi') or [], data.get('yi') or [],
+                            data.get('pi') or [], float(data.get('delta', 0)))
+                        body = json.dumps({'ok': True, 'path': path}).encode()
+                    except Exception as exc:
                         body = json.dumps({'ok': False, 'error': str(exc)}).encode()
                     self._respond(200, body, 'application/json')
                     return
