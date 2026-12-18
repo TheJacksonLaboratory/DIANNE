@@ -683,7 +683,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
       box.appendChild(input);
       box.appendChild(btnRow);
       overlay.appendChild(box);
-      document.body.appendChild(overlay);
+      document.body.appendChild(overlay).dataset.ivFloat = '1';
       input.focus();
       function _close() { overlay.remove(); document.removeEventListener('keydown', _key, true); }
       function _submit() {
@@ -749,7 +749,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
       box.appendChild(select);
       box.appendChild(btnRow);
       overlay.appendChild(box);
-      document.body.appendChild(overlay);
+      document.body.appendChild(overlay).dataset.ivFloat = '1';
       function _close() { overlay.remove(); document.removeEventListener('keydown', _key, true); }
       function _key(e) { if (e.key === 'Escape' || e.key === 'Esc') { e.stopImmediatePropagation(); e.preventDefault(); _close(); } }
       cancelBtn.addEventListener('click', _close);

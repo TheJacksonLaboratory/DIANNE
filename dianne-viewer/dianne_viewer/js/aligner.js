@@ -64,7 +64,7 @@ function createAffineAligner({ BASE_URL, getSample, onApplied }) {
       '<div class="aa-status" style="color:#8892a4;min-height:15px;white-space:normal;overflow-wrap:anywhere;">Loading…</div>' +
       '<div style="color:#667;font-size:10px;line-height:1.5;max-width:' + CW + 'px;">Drag inside frame: move · squares: scale (Shift uniform, Alt about centre) · diamonds: shear · knob: rotate · drag background: pan · wheel: zoom · arrows nudge (Shift ×10) · q/e rotate · +/- scale · f fit · r reset · u undo autotune · [ ] opacity · b blend · Ctrl+S apply · Esc cancel</div>';
     overlay.appendChild(box);
-    document.body.appendChild(overlay);
+    document.body.appendChild(overlay).dataset.ivFloat = '1';
     const $ = s => box.querySelector(s);
     $('.aa-name').textContent = sample;
     const cv = $('.aa-cv'); cv.width = CW; cv.height = CH;

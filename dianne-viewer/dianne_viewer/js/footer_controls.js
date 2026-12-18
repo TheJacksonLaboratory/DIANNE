@@ -163,7 +163,7 @@ function createFooterControls({
     box.appendChild(msgEl);
     box.appendChild(btnRow);
     overlay.appendChild(box);
-    document.body.appendChild(overlay);
+    document.body.appendChild(overlay).dataset.ivFloat = '1';
     okBtn.focus();
     function _close() {
       overlay.remove();

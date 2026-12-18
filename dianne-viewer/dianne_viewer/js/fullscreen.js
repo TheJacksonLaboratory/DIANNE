@@ -50,7 +50,7 @@
   }, 100);
 })();
 
-function createFullscreen({ overlayControls, resizePredLayer }) {
+function createFullscreen({ overlayControls, resizePredLayer, settings }) {
   const shell     = document.getElementById('iv-shell');
   const samplesEl = document.getElementById('iv-samples');
   const rootEl    = document.getElementById('iv-root');
@@ -115,7 +115,27 @@ function createFullscreen({ overlayControls, resizePredLayer }) {
   }
 
   let active = false;
-  fsBtn.addEventListener('click', () => {
+  // Native mode (setting 'nativeFullscreen'): real Fullscreen API on #iv-shell; same layout tweaks as the custom mode, Esc exits.
+  // Native fullscreen only paints descendants of the shell, so body-level popups ([data-iv-float]) are moved into it meanwhile.
+  const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const floats = on => document.querySelectorAll('[data-iv-float]').forEach(el => (on ? shell : document.body).appendChild(el));
+  const mo = new MutationObserver(() => { if (fsEl() === shell) for (const el of document.body.children) if (el.dataset && el.dataset.ivFloat) shell.appendChild(el); });
+  function onNativeChange() {
+    const on = fsEl() === shell;
+    floats(on);
+    if (on) { mo.observe(document.body, { childList: true }); if (!active) { active = true; enterFs(); } }
+    else { mo.disconnect(); if (active) { active = false; exitFs(); } }
+  }
+  document.addEventListener('fullscreenchange', onNativeChange);
+  document.addEventListener('webkitfullscreenchange', onNativeChange);
+  fsBtn.addEventListener('click', e => {
+    const req = shell.requestFullscreen || shell.webkitRequestFullscreen;
+    // synthetic clicks (auto-fullscreen on load) have no user gesture, which native fullscreen requires → use the custom mode
+    if (settings && settings.get('nativeFullscreen') && (fsEl() || (req && e.isTrusted && !active))) {
+      if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else { const r = req.call(shell); if (r && r.catch) r.catch(e => console.error('fullscreen request failed:', e)); }
+      return;
+    }
     active = !active;
     if (active) enterFs(); else exitFs();
   });

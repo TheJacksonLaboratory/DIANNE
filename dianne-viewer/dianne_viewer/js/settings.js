@@ -23,6 +23,7 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
     levelSensitivity   : 0.5,        // multiplier for pyramid level-switch threshold
     tileCacheSize      : 300,        // max image tile blobs held in browser memory
     prefetchBorder     : 1,          // extra tile rows/cols loaded outside viewport
+    nativeFullscreen   : false,      // fullscreen button uses the browser's native Fullscreen API (off: custom in-page fullscreen)
     renderQuality      : 'pixelated',// CSS image-rendering for tile <img> elements
     roiEnabled         : false,      // experimental: show the ROI toolbar button
     rgbProcessing      : 'none',     // server-side RGB tile processing: 'none' | 'macenko_<target>'
@@ -278,6 +279,12 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
 
     // ── Navigation ─────────────────────────────────────────────────────────────
     panel.appendChild(_makeSectionHeader('Navigation', 'settings-section-navigation'));
+
+    panel.appendChild(_makeRow(
+      'Use native fullscreen',
+      _makeCheckbox({ key: 'nativeFullscreen' }),
+      'On: the fullscreen button uses the browser\'s native fullscreen (Esc exits, hides browser/Jupyter chrome).\n' +
+      'Off: in-page fullscreen that just fills the browser window.'));
 
     panel.appendChild(_makeRow(
       'Scroll / zoom speed',

@@ -147,7 +147,7 @@ function createHoverInteraction(container, viewport, baseUrl) {
     'max-width:300px', 'white-space:pre-wrap', 'word-break:break-word',
     'box-shadow:0 3px 14px rgba(0,0,0,0.65)', 'display:none',
   ].join(';');
-  document.body.appendChild(tooltip);
+  document.body.appendChild(tooltip).dataset.ivFloat = '1';
 
   // Hide tooltip on fullscreen change (e.g. custom ⛶ toggle) and tab switch.
   // Note: 'iv-fullscreenchange' (not the real 'fullscreenchange') — see fullscreen.js.

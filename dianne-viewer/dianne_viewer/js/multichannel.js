@@ -667,7 +667,7 @@ function createMultichannelTiles(tileLayer, baseUrl, meta, viewport, sampleName)
     btnRow.appendChild(okBtn);
     box.appendChild(btnRow);
     overlay.appendChild(box);
-    document.body.appendChild(overlay);
+    document.body.appendChild(overlay).dataset.ivFloat = '1';
     function _close() { overlay.remove(); document.removeEventListener('keydown', _key, true); }
     function _key(e) {
       if (e.key === 'Enter') { e.stopImmediatePropagation(); onConfirm(_close); }

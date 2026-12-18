@@ -45,7 +45,7 @@ function createModalHelpers() {
   modal.appendChild(msgEl);
   modal.appendChild(buttons);
   modalOverlay.appendChild(modal);
-  document.body.appendChild(modalOverlay);
+  document.body.appendChild(modalOverlay).dataset.ivFloat = '1';
 
   let currentClean = null;
   let currentResolve = null;
@@ -133,7 +133,7 @@ function createModalHelpers() {
     ].join('');
 
     overlay.appendChild(box);
-    document.body.appendChild(overlay);
+    document.body.appendChild(overlay).dataset.ivFloat = '1';
 
     function _close() {
       overlay.remove();

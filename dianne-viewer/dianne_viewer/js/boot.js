@@ -654,6 +654,7 @@ roiTool = (HAS_ROI && HAS_RUN_SUBTILE_INFERENCE) ? createRoiTool({
 createFullscreen({
   overlayControls,
   resizePredLayer: _overlayCtrlApi.resizePredLayer,
+  settings,
 });
 
 // ── setActiveSample ────────────────────────────────────────────────────────

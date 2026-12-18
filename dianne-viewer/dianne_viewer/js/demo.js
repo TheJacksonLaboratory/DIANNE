@@ -667,8 +667,8 @@ function createDemo() {
     active = true;
     currentStep = _nextVisible(0);
     if (currentStep === -1) { active = false; return; }
-    document.body.appendChild(spotlight);
-    document.body.appendChild(panel);
+    document.body.appendChild(spotlight).dataset.ivFloat = '1';
+    document.body.appendChild(panel).dataset.ivFloat = '1';
     document.addEventListener('keydown', _onKey);
     _showStep(currentStep);
   }

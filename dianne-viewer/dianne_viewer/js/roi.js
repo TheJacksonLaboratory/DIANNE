@@ -202,7 +202,7 @@ function createRoiTool({ root, viewport, toolbar, BASE_URL, getSample, getMpp, o
       btns.appendChild(disc);
     }
     btns.append(closeBtn, computeBtn);
-    box.appendChild(btns); ov.appendChild(box); document.body.appendChild(ov); modal = ov;
+    box.appendChild(btns); ov.appendChild(box); document.body.appendChild(ov).dataset.ivFloat = '1'; modal = ov;
 
     function update() {
       const d = derive(f, +st.tile, +st.inMpp, +st.target);

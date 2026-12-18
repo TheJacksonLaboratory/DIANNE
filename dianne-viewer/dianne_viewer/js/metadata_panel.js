@@ -260,7 +260,7 @@ function createMetadataPanel({
     'padding:10px 12px','box-shadow:0 4px 18px rgba(0,0,0,0.75)',
     'font:11px monospace','color:#ddd','min-width:200px',
   ].join(';');
-  document.body.appendChild(_pieTooltip);
+  document.body.appendChild(_pieTooltip).dataset.ivFloat = '1';
 
   const _pieCanvas = document.createElement('canvas');
   _pieCanvas.width  = PIE_SIZE;
@@ -496,7 +496,7 @@ function createMetadataPanel({
     'padding:8px','box-shadow:0 4px 16px rgba(0,0,0,0.7)',
     'font:11px monospace','color:#ddd','max-width:280px',
   ].join(';');
-  document.body.appendChild(_thumbPreview);
+  document.body.appendChild(_thumbPreview).dataset.ivFloat = '1';
 
   let _previewImg = null;
   function _showThumbPreview(sampleName, e) {

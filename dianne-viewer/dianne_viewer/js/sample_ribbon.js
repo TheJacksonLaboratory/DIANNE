@@ -63,7 +63,7 @@ function createSampleRibbon({
       'border:1px solid #444', 'border-radius:6px', 'padding:6px 8px',
       'box-shadow:0 4px 12px rgba(0,0,0,0.7)',
     ].join(';');
-    document.body.appendChild(_tooltip);
+    document.body.appendChild(_tooltip).dataset.ivFloat = '1';
   }
 
   function _truncate(str, max) {
@@ -245,7 +245,7 @@ function createSampleRibbon({
     x.style.cssText = 'position:absolute;top:4px;right:8px;z-index:20;border:0;background:none;color:#e4e6ea;font-size:22px;cursor:pointer';
     const body = document.createElement('div');
     body.textContent = 'Loading ' + label + ' provenance for ' + id + '\u2026';
-    box.append(x, body); ov.appendChild(box); document.body.appendChild(ov);
+    box.append(x, body); ov.appendChild(box); document.body.appendChild(ov).dataset.ivFloat = '1';
     const close = () => { ov.remove(); document.removeEventListener('keydown', onKey, true); };
     const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); } };   // Esc ignored: close only via × / backdrop
     x.onclick = close; ov.onclick = e => { if (e.target === ov) close(); };
