@@ -123,6 +123,9 @@ function createFullscreen({ overlayControls, resizePredLayer, settings }) {
   function onNativeChange() {
     const on = fsEl() === shell;
     floats(on);
+    // Keyboard Lock (Chromium only): Esc is delivered to the page instead of exiting; holding Esc ~2 s or the button still exits
+    const kb = navigator.keyboard;
+    if (kb) { if (on && kb.lock) kb.lock(['Escape']).catch(() => {}); else if (!on && kb.unlock) kb.unlock(); }
     if (on) { mo.observe(document.body, { childList: true }); if (!active) { active = true; enterFs(); } }
     else { mo.disconnect(); if (active) { active = false; exitFs(); } }
   }
