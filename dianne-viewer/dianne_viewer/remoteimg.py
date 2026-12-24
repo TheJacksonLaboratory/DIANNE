@@ -1,14 +1,19 @@
-"""RGB pyramids from generic TIFF (SVS / NDPI / plain pyramidal), DICOM-WSI (DICOMweb) and OME-Zarr v3 (OMERO / NGFF), served through PyramidImage.
+"""RGB pyramids from generic TIFF (SVS / NDPI / plain pyramidal), DICOM-WSI (DICOMweb), GDC slides (tile API) and OME-Zarr v3 (OMERO / NGFF), served through PyramidImage.
 
 Paths:  "DICOM:/{study_uid}/{series_uid}"   (server: env DIANNE_DICOMWEB_URL, default NCI IDC proxy)
         "ZARR:/https://host/x.zarr/0"      (URL or local path of one multiscale image group)
-Optional deps (imported lazily): wsidicom + dicomweb-client (DICOM), tensorstore (ZARR).
+        "GDC:/{file_id}"                (open-access slide, read tile by tile from api.gdc.cancer.gov)
+Optional deps (imported lazily): wsidicom + dicomweb-client (DICOM), tensorstore (ZARR), requests (GDC).
 """
+import io
 import json
+import math
 import os
 import re
 import warnings
 import numpy as np
+from concurrent.futures import ThreadPoolExecutor
+from PIL import Image
 from .tiff import PyramidImage
 
 DICOMWEB_URL = "https://proxy.imaging.datacommons.cancer.gov/current/viewer-only-no-downloads-see-tinyurl-dot-com-slash-3j3d9jyp/dicomWeb"
@@ -17,9 +22,9 @@ warnings.filterwarnings('ignore', message='No bulk data URI handler', category=U
 
 
 def split_prefix(path):
-    """Return ('ZARR'|'DICOM', rest) if *path* carries a source prefix, else (None, path)."""
+    """Return ('ZARR'|'DICOM'|'GDC', rest) if *path* carries a source prefix, else (None, path)."""
     p = str(path)
-    for pre in ('ZARR', 'DICOM'):
+    for pre in ('ZARR', 'DICOM', 'GDC'):
         if p[:len(pre) + 1].upper() == pre + ':':
             rest = p[len(pre) + 1:]
             if pre == 'ZARR' and rest.lstrip('/').lower().startswith(('http://', 'https://')):
@@ -44,6 +49,8 @@ def source_info(img):
         return {'format': 'DICOM', 'storage': 'disk' if os.path.isdir(p) else 'cloud'}
     if n == 'OmeZarrImage':
         return {'format': 'Zarr', 'storage': 'cloud' if re.match(r'(?i)zarr:/*[a-z][a-z0-9+.-]*://', p) else 'disk'}
+    if n == 'GdcImage':
+        return {'format': 'SVS', 'storage': 'cloud'}
     ext = os.path.splitext(p.split('?')[0].lower())[1]
     fmt = ('SVS' if ext == '.svs' else 'NDPI' if ext == '.ndpi' else 'TIFF') if n == 'GenericTiffImage' else 'OME-TIFF'
     return {'format': fmt, 'storage': 'cloud' if re.match(r'(?i)(?!file:)[a-z][a-z0-9+.-]*://', p) else 'disk'}
@@ -128,6 +135,58 @@ class OmeZarrImage(_LazyRGBImage):
                 return np.ascontiguousarray(np.transpose(sub, [rest.index('y'), rest.index('x'), rest.index('c')]))
             return read
         super().__init__('ZARR:' + base, [(a.shape[xi], a.shape[yi]) for a in arrs], [mk(a) for a in arrs])
+
+
+class GdcImage(_LazyRGBImage):
+    """GDC slide via the Deep Zoom style tile API: only the tiles in view are downloaded."""
+    API = 'https://api.gdc.cancer.gov/tile'
+
+    def __init__(self, path):
+        import requests
+        from requests.adapters import HTTPAdapter
+        from urllib3.util.retry import Retry
+        fid = str(path).strip('/')
+        if not re.fullmatch(r'[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', fid):
+            raise ValueError(f"GDC path must be 'GDC:/<file_id>' (a UUID), got {path!r}")
+        self._ses = requests.Session()   # retries also cover connection resets
+        self._ses.mount('https://', HTTPAdapter(pool_maxsize=16, max_retries=Retry(
+            total=5, backoff_factor=0.5, status_forcelist=(429, 500, 502, 503, 504))))
+        self._pool = ThreadPoolExecutor(8)
+        m = self._get(f'metadata/{fid}').json()
+        W, H, T, O = (int(m[k]) for k in ('Width', 'Height', 'TileSize', 'Overlap'))
+        top = math.ceil(math.log2(max(W, H)))   # Deep Zoom level of full resolution
+        sizes, readers = [], []
+        for k in range(top + 1):
+            w, h = math.ceil(W / 2**k), math.ceil(H / 2**k)
+            sizes.append((w, h))
+            readers.append(self._reader(fid, top - k, w, h, T, O))
+            if max(w, h) <= 2 * self.TILE:
+                break
+        super().__init__('GDC:/' + fid, sizes, readers)
+
+    def _get(self, url, **params):
+        res = self._ses.get(f'{self.API}/{url}', params=params, timeout=60)
+        res.raise_for_status()
+        return res
+
+    def _reader(self, fid, level, w, h, T, O):
+        def tile(cr):
+            c, r = cr
+            a = np.asarray(Image.open(io.BytesIO(self._get(fid, level=level, x=c, y=r).content)).convert('RGB'))
+            top, left = O if r else 0, O if c else 0   # drop the overlap with the previous tiles
+            return a[top:top + min(T, h - r * T), left:left + min(T, w - c * T)]
+
+        def read(y0, y1, x0, x1):
+            out = np.full((max(y1 - y0, 0), max(x1 - x0, 0), 3), 255, np.uint8)
+            if not out.size:
+                return out
+            jobs = [(c, r) for r in range(y0 // T, (y1 - 1) // T + 1) for c in range(x0 // T, (x1 - 1) // T + 1)]
+            for (c, r), a in zip(jobs, self._pool.map(tile, jobs)):
+                ys, xs = max(y0, r * T), max(x0, c * T)
+                part = a[ys - r * T:y1 - r * T, xs - c * T:x1 - c * T]
+                out[ys - y0:ys - y0 + part.shape[0], xs - x0:xs - x0 + part.shape[1]] = part
+            return out
+        return read
 
 
 def is_generic_rgb_tiff(tif):

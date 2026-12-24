@@ -6,7 +6,7 @@ from IPython.display import display, HTML, Javascript
 import ipywidgets as widgets
 
 from .tiff          import PyramidImage
-from .remoteimg     import split_prefix, is_dicom_dir, DicomImage, OmeZarrImage, source_info, GenericTiffImage, is_generic_rgb_tiff
+from .remoteimg     import split_prefix, is_dicom_dir, DicomImage, OmeZarrImage, GdcImage, source_info, GenericTiffImage, is_generic_rgb_tiff
 from .multichannel  import MultichannelImage
 from .monochannel   import MonochannelImage
 from .server        import ViewerServer, _matrix_dict
@@ -114,6 +114,8 @@ def _open_image(path):
         return DicomImage(rest)
     if src == 'ZARR':
         return OmeZarrImage(rest)
+    if src == 'GDC':
+        return GdcImage(rest)
     path_str = str(path)
     is_url = path_str.startswith('http://') or path_str.startswith('https://')
     if is_url:
