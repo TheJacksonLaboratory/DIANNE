@@ -12,7 +12,6 @@ authors = [
     { name = "Sergii Domanskyi", email = "sergii.domanskyi@jax.org" },
 ]
 keywords = ["spatial biology", "histology", "whole slide imaging", "weakly supervised", "classifier"]
-# TODO: update once the JAX Non-Commercial Software License is finalised.
 # Non-commercial licenses are not OSI-approved, so use the catch-all classifier below.
 # PyPI will still accept the package and display the LICENSE file content.
 classifiers = [

@@ -135,13 +135,13 @@ cp ../LICENSE .
 python -m build
 ```
 
-Upload to PyPI with `twine` (or `uv publish` when the license is finalised):
+Upload to PyPI with `twine` (or `uv publish`):
 
 ```bash
 twine upload dist/*
 ```
 
-> The JAX Non-Commercial Software License is not yet finalised. Publishing to PyPI is on hold until the `LICENSE` file is replaced and all three `pyproject.toml` files are updated. See [TODO.md](TODO.md).
+> The packages are not yet published to PyPI. See [TODO.md](TODO.md).
 
 ---
 

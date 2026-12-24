@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DIANNE Documentation</title>
+</head>
+<body>
+<header><nav><strong>DIANNE</strong><a href="index.html" aria-current="page">Overview</a><a href="getting-started.html">Getting started</a><a href="examples.html">Examples</a><a href="https://github.com/TheJacksonLaboratory/DIANNE">GitHub</a></nav></header>
+<main>
+<h1>DIANNE - Differential Image Annotator Environment</h1>
+<p>DIANNE provides workflows for weakly supervised training of spatial classifiers on histology and molecular imaging data. Once trained, classifiers are deployed for spatial inference across whole slide images (WSIs) in under 30 seconds per slide.</p>
+
+<!-- <h2 id="data-sources">Viewer supported formats and storage</h2> -->
+<p>The viewer reads slides where they are stored, from your own disk to public cloud archives.</p>
+<div class="scroll"><table class="matrix">
+<tr><th rowspan="2" scope="col">Format</th><th colspan="2" scope="colgroup">On premises</th><th colspan="5" scope="colgroup">Cloud</th></tr>
+<tr><th scope="col">Local</th><th scope="col">HPC</th><th scope="col">SenNet, HuBMAP</th><th scope="col">GCP</th><th scope="col">GDC</th><th scope="col">IDC (GTEx, TCGA)</th><th scope="col">Signed S3</th></tr>
+<tr><th scope="row">OME-TIFF<small>RGB, multiplex or single-channel</small></th><td><span role="img" aria-label="supported">&#10003;</span></td><td><span role="img" aria-label="supported">&#10003;</span></td><td><span role="img" aria-label="supported">&#10003;</span></td><td></td><td></td><td></td><td><span role="img" aria-label="supported">&#10003;</span></td></tr>
+<tr><th scope="row">SVS, NDPI, QPTIFF, TIFF<small>Pyramidal slide formats</small></th><td><span role="img" aria-label="supported">&#10003;</span></td><td><span role="img" aria-label="supported">&#10003;</span></td><td></td><td></td><td><span role="img" aria-label="supported">&#10003;</span></td><td></td><td><span role="img" aria-label="supported">&#10003;</span></td></tr>
+<tr><th scope="row">OME-Zarr v3<small>OMERO; 8-bit RGB</small></th><td><span role="img" aria-label="supported">&#10003;</span></td><td><span role="img" aria-label="supported">&#10003;</span></td><td></td><td><span role="img" aria-label="supported">&#10003;</span></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">DICOM<small>Whole-slide imaging</small></th><td><span role="img" aria-label="supported">&#10003;</span></td><td><span role="img" aria-label="supported">&#10003;</span></td><td></td><td></td><td></td><td><span role="img" aria-label="supported">&#10003;</span></td><td></td></tr>
+<tr><th scope="row">Xenium (Zarr v2)<small>Cells and transcripts</small></th><td><span role="img" aria-label="supported">&#10003;</span></td><td><span role="img" aria-label="supported">&#10003;</span></td><td></td><td></td><td></td><td></td><td><span role="img" aria-label="supported">&#10003;</span></td></tr>
+</table></div>
+<details><summary>How to point the viewer at your data</summary>
+<pre><code>import dianne_viewer as viewer
+
+images = {
+    "local":      "/path/to/slide.ome.tif",                        # also SVS, NDPI, QPTIFF, TIFF or a folder of .dcm files
+    "https":      "https://host/slide.ome.tif",                    # public or signed URL
+    "zarr":       "ZARR:/https://host/image.zarr/0",               # OME-Zarr v3
+    "dicomweb":   "DICOM:/&lt;study_uid&gt;/&lt;series_uid&gt;",   # NCI Imaging Data Commons by default
+    "gdc":        "GDC:/&lt;file_id&gt;",                          # open-access GDC slide, read through its tile API
+    "dicom":      "DICOM://path/to/slides/slide/"                  # local DICOM slide (has *.dcm files)
+}
+viewer.create_viewer(None, images);</code></pre>
+<p>OME-Zarr v3 and DICOM need the optional extras <code>zarr-remote</code> and <code>dicom</code>, and GDC needs <code>gdc</code>, of <code>dianne-viewer</code>. Set <code>DIANNE_DICOMWEB_URL</code> to use another DICOMweb server.</p>
+</details>
+
+<!-- <h2>Graphical user interface</h2> -->
+<figure><img src="assets/Freehand-GUI.jpeg" width="1280" height="1139" alt="Freehand labelling interface with a slide thumbnail and drawn contours">
+<figcaption><b>Freehand labelling.</b> Navigate a slide by thumbnail, zoom and pan, then draw positive or negative contours. Annotations from all slides are pooled for model training.</figcaption></figure>
+
+<h2>Image data processing pipelines</h2>
+<p>All workflows operate on standardized, processed WSIs. Run one of these preprocessing pipelines on your slides and point DIANNE to the output directory:</p>
+<ul>
+<li><a href="https://github.com/TheJacksonLaboratory/STQ">STQ</a>: normalizes H&amp;E and IHC slides, generates tile grids, and extracts tile-level features with histopathology foundation models (CTransPath, UNI/UNI2, CONCH etc.).</li>
+<li><a href="https://github.com/TheJacksonLaboratory/spatial-omics-tools">MIE</a>: extends STQ to mIF WSIs, extracting tile-level features with the KRONOS spatial proteomics foundation model.</li>
+</ul>
+
+<h2>Packages</h2>
+<div class="scroll"><table>
+<tr><th>Package</th><th>Contents</th></tr>
+<tr><td><a href="https://github.com/TheJacksonLaboratory/DIANNE/tree/main/dianne-core"><code>dianne-core</code></a></td><td>Classifier training, data loading and spatial inference. No GUI dependencies.</td></tr>
+<tr><td><a href="https://github.com/TheJacksonLaboratory/DIANNE/tree/main/dianne-utils"><code>dianne-utils</code></a></td><td>Annotation workflows, STQ and Xenium utilities, probability masks, ROI selection, downloads.</td></tr>
+<tr><td><a href="https://github.com/TheJacksonLaboratory/DIANNE/tree/main/dianne-viewer"><code>dianne-viewer</code></a></td><td>Jupyter-based WSI viewer with spatial-omics and probability overlays.</td></tr>
+</table></div>
+
+<h2>Citation</h2>
+<b>DIANNE: Segmentation-Free Localization of Histology Differential Attributes</b><br>
+Sergii Domanskyi, Jill C. Rubinstein, Todd B. Sheridan, Adam Thiesen, Javad Noorbakhsh, Juliana Alcoforado Diniz, Ramalakshmi Ramasamy, Dylan S. Baker, Riley Sheldon, Qian Wu, George Kuchel, Paul Robson, Jeffrey H. Chuang<br>
+<i>bioRxiv</i> 2026.04.28.721103; <a href="https://doi.org/10.64898/2026.04.28.721103">https://doi.org/10.64898/2026.04.28.721103</a>
+
+<h2>License and support</h2>
+<p>DIANNE is free for non-commercial use under the JAX Non-Commercial Software License; commercial use requires a separate license from JAX. It is developed by the Computational Sciences team at The Jackson Laboratory. For questions or support, <a href="https://github.com/TheJacksonLaboratory/DIANNE/issues">open an issue</a>.</p>
+<img class="logo" src="assets/logo.svg" alt="DIANNE logo">
+</main>
+
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+
+<footer>Copyright &copy; 2026 The Jackson Laboratory. Released under the <a href="https://github.com/TheJacksonLaboratory/DIANNE/blob/main/LICENSE">JAX Non-Commercial Software License</a>. <a href="https://github.com/TheJacksonLaboratory/DIANNE/blob/main/ACKNOWLEDGEMENTS">Third-party acknowledgements</a>.</footer>
+</body>
+</html>

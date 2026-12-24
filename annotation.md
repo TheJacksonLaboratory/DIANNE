@@ -92,10 +92,10 @@ automatically.
 
 ## Review & lock workflow
 
-Status progresses `draft` → `ready_for_review` → `reviewed`, with a 4th
+Status progresses `draft` → `proposed` → `reviewed`, with a 4th
 status, `edited`, for audit purposes.
 
-- Setting status to `ready_for_review` or `reviewed` locks the annotation's
+- Setting status to `reviewed` locks the annotation's
   geometry (🔒 in the Annotations tab) — no further vertex edits, boolean
   ops, or erasing until reverted to `draft`. Attempting a locked edit shows
   a message in the status bar.

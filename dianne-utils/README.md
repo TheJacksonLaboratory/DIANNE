@@ -20,6 +20,8 @@
 
 ## Installation
 
+> Not yet published to PyPI; for now, install [from source](#from-source).
+
 ```bash
 pip install dianne-utils
 ```

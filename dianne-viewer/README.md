@@ -12,12 +12,15 @@
 - **Pyramid TIFF and OME-TIFF** rendering (mono- and multi-channel).
 - **Zarr-backed image pyramids** for remote and local access.
 - **DICOM-WSI and OME-Zarr v3 (OMERO)** RGB images via `DICOM:/<study_uid>/<series_uid>` and `ZARR:/https://…/image.zarr/0` paths (extras `[dicom]`, `[zarr-remote]`).
+- **GDC slides** via the tile API with `GDC:/<file_id>` paths (open access; extra `[gdc]`).
 - **Xenium cell and transcript overlays** — interactive scatter overlays from Xenium output files.
 - **Parquet-based cell overlays** for large-scale cell annotation display.
 - **Classifier probability overlays** — live inference result rendering on top of WSI tiles.
 - **STQ and MIQ data views** — helper functions `viewSTQ` and `viewMIQ` for standard DIANNE outputs.
 
 ## Installation
+
+> Not yet published to PyPI; for now, install [from source](#from-source).
 
 ```bash
 pip install dianne-viewer
@@ -40,10 +43,12 @@ from dianne_viewer import create_viewer, set_overlay_points, clear_overlay_point
 from dianne_viewer import viewSTQ, viewMIQ
 
 # Open a WSI in the notebook
-viewer = create_viewer("/path/to/slide.ome.tif")
+samples = ["slide"]
+images = {"slide": "/path/to/slide.ome.tif"}
+clicks, strokes_by_sample, stop = create_viewer(samples, images)
 
 # Add inference probability overlay
-set_overlay_points(viewer, x, y, prob)
+set_overlay_points(x, y, prob)
 
 # View a DIANNE STQ output directory
 viewSTQ("/path/to/stq_output")

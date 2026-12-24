@@ -14,6 +14,9 @@
 - [x] **`CONTRIBUTING.md` written** with editable install instructions (pip and uv), Singularity/Jupyter `sys.path` workflow, branch naming, commit style, versioning, and build/publish steps.
 
 
+- [ ] **Quick-start examples in `dianne-core/README.md` and `dianne-utils/README.md` don't match the code** (e.g. `jumpStart(samples, data_dir)` and `runAnnotation()` miss required arguments).
+  Rewrite them from the working notebooks in `scripts/`.
+
 ## Misc
 
 - [ ] **Wildcard CORS on the viewer's HTTP server (`dianne-viewer/dianne_viewer/server.py`, `Handler._respond`).**
@@ -30,6 +33,4 @@
   All three `pyproject.toml` files declare `license = { file = "LICENSE" }`.
   Add `cp ../LICENSE .` to your build/release script or CI workflow for each package.
 
-- [ ] **Replace the placeholder MIT `LICENSE` file with the JAX Non-Commercial Software License** once it is finalised.
-  Update all three `pyproject.toml` files: remove the OSI classifier and add `License :: Other/Proprietary License` (or omit the classifier entirely).
-  See notes in each package's `pyproject.toml`.
+- [x] **`LICENSE` is the final JAX Non-Commercial Software License**, and all three `pyproject.toml` files declare `License :: Other/Proprietary License`.

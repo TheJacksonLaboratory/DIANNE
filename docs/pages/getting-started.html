@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Getting started | DIANNE</title>
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><nav><strong>DIANNE</strong><a href="index.html">Overview</a><a href="getting-started.html" aria-current="page">Getting started</a><a href="examples.html">Examples</a><a href="https://github.com/TheJacksonLaboratory/DIANNE">GitHub</a></nav></header>
+<main>
+<h1>Getting started</h1>
+<p class="note">Use <b>Google Chrome</b>. Other browsers may block or not support the viewer's interactive features.</p>
+<ul>
+<li><a href="#ood">Open OnDemand at JAX</a></li>
+<li><a href="#install">Local machine or HPC</a></li>
+<li><a href="#data">Your own data</a></li>
+<li><a href="#viewer">Using the viewer</a></li>
+<li><a href="#annotations">Annotations</a></li>
+</ul>
+
+<h2 id="ood">Open OnDemand at JAX</h2>
+<p>For users of supported JAX HPC clusters; no manual installation is needed. The app is <a href="https://github.com/TheJacksonLaboratory/ood-spatial-tools">open source</a>.</p>
+<ol>
+<li>Log in to <a href="https://ondemand-test.jax.org">https://ondemand-test.jax.org</a> with your HPC credentials.</li>
+<li>In the "Apps" section, select DIANNE.</li>
+<li>Optionally adjust parameters (resources, working directory) and launch the session.</li>
+<li>When the session starts, click <b>Connect to DIANNE</b>.</li>
+<li>Open a demonstration or analysis notebook and execute its cells.</li>
+</ol>
+
+<h2 id="install">Local machine or HPC</h2>
+<h3>1. Clone the repository</h3>
+<pre><code>cd /path/to/workdir
+git clone https://github.com/TheJacksonLaboratory/DIANNE.git</code></pre>
+
+<h3>2. Set up Python and Jupyter (choose one)</h3>
+<details open><summary>Option A: conda environment</summary>
+<pre><code>conda create --name dianne python=3.10 -y
+conda activate dianne
+conda install -y -c conda-forge jupyter ipywidgets ipykernel "notebook&gt;=7" numpy numba pandas pyarrow scanpy scipy scikit-image scikit-learn matplotlib tifffile imagecodecs tqdm opencv zarr fsspec
+
+jupyter notebook</code></pre></details>
+<details><summary>Option B: Singularity container on an HPC node</summary>
+<p>Allocate a node first. The first path is an existing copy on JAX systems; elsewhere the container is pulled from quay.io. Set <code>workdir</code> to the directory you cloned into.</p>
+<pre><code>module load singularity
+container="/projects/chuang-lab/USERS/domans/containers/annotator_v3.0.0.sif"
+
+if [ ! -f "$container" ]; then
+    echo "Container not found, pulling from registry..."
+    singularity pull oras://quay.io/jaxcompsci/annotator:v2.0.0 &amp;&amp;\
+    container="annotator_v2.0.0.sif"
+fi
+
+singularity exec "$container" jupyter notebook --no-browser --port=$(shuf -i10000-11999 -n1) --ip=$(hostname -i) --notebook-dir "$workdir"</code></pre></details>
+<details><summary>Option C: launch script (JAX Slurm cluster)</summary>
+<p>Submits a Slurm job and prints the server URL. It uses JAX partitions and container paths.</p>
+<pre><code>cd DIANNE/scripts
+bash launch-jupyter.sh              # CPU
+bash launch-jupyter.sh --gpu --time 2h</code></pre></details>
+
+<h3>3. Open a notebook</h3>
+<p>Paste the Jupyter server URL into Chrome and open a notebook in <code>./scripts</code>. See <a href="examples.html">Examples</a>. The demo notebooks load the packages straight from the checkout:</p>
+<pre><code>import sys
+DIANNE = ".."   # repository root, relative to scripts/
+sys.path.insert(0, f"{DIANNE}/dianne-core")
+sys.path.insert(0, f"{DIANNE}/dianne-utils")
+sys.path.insert(0, f"{DIANNE}/dianne-viewer")
+import dianne_core
+import dianne_utils as dianne
+import dianne_viewer as viewer</code></pre>
+<p>To develop DIANNE with editable installs instead, see <a href="https://github.com/TheJacksonLaboratory/DIANNE/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
+
+<h2 id="data">Your own data</h2>
+<p>Process slides with <a href="https://github.com/TheJacksonLaboratory/STQ">STQ</a> or <a href="https://github.com/TheJacksonLaboratory/spatial-omics-tools">MIE</a>, then point the viewer at the output directory, which holds one subdirectory per sample with an <code>image.ome.tiff</code>:</p>
+<pre><code>viewer.viewSTQ("/path/to/stq_output")</code></pre>
+<p>Set <code>load_features=True</code> to load tile features for training and inference; <code>model</code> (default <code>ctranspath</code>) and <code>F</code> (default 2) select the feature files.</p>
+
+<h2 id="viewer">Using the viewer</h2>
+<p>Some features need particular data (Xenium, Visium, multichannel images) or a CUDA GPU. The <b>&#9655; Demo</b> button in the footer starts a guided tour of the controls.</p>
+<h3>Navigate</h3>
+<ul>
+<li>With the pan tool, drag to pan, scroll to zoom and double-click to reset.</li>
+<li>Use the ruler to measure distances, and <b>&#9974;</b> for fullscreen.</li>
+<li>Switch slides in the <b>Samples</b> tab; sort and filter them in the <b>Metadata</b> tab.</li>
+</ul>
+<h3>Train and run a classifier</h3>
+<ol>
+<li>Draw <b>draw+</b> strokes over regions of interest and <b>draw&minus;</b> strokes over background.</li>
+<li>Click <b>&#9654; Run inference</b> to train a classifier and see a probability heatmap on the active slide.</li>
+<li>Click <b>Search</b> to be taken to an uncurated, informative patch; label it and repeat.</li>
+<li>Preview probability contours and add them to the annotation library.</li>
+<li>Use <b>Save</b> and <b>Load</b> to keep classifiers by name.</li>
+</ol>
+<p>Which buttons appear depends on the functions the notebook passes to <code>create_viewer</code>.</p>
+<h3>Overlays and settings</h3>
+<ul>
+<li>Xenium cell segmentations and transcripts, with category and gene filtering.</li>
+<li>Visium spot expression for a selected gene.</li>
+<li>Per-channel color and intensity range for multiplex IF, and alignment of a secondary image.</li>
+<li>The gear icon opens settings for navigation, tile cache, inference, contours and overlays.</li>
+</ul>
+<p>The <a href="https://github.com/TheJacksonLaboratory/DIANNE/blob/main/docs/Tutorial.md">full tutorial and testing guide</a> walks through every control.</p>
+
+<h2 id="annotations">Annotations</h2>
+<p>There are two kinds, each kept separately per slide: named <b>library annotations</b>, managed in the Annotations tab, and <b>positive/negative</b> strokes used as training data. "Copy &rarr; pos/neg" duplicates a library annotation into the training sets.</p>
+<ul>
+<li><b>Tools:</b> polygon, freehand brush, vertex editing, split, erase, grow, ruler, undo and redo.</li>
+<li><b>Review status:</b> draft, proposed, reviewed or edited. Reviewed annotations are locked against geometry changes.</li>
+<li><b>Saving:</b> annotations autosave when a slide has unsaved changes and when you switch slides.</li>
+<li><b>Exchange:</b> import and export QuPath-compatible GeoJSON.</li>
+<li><b>Collaboration:</b> an indicator shows other active users on a slide, and annotations record who created and last edited them.</li>
+</ul>
+</main>
+<footer>Copyright &copy; 2026 The Jackson Laboratory. Released under the <a href="https://github.com/TheJacksonLaboratory/DIANNE/blob/main/LICENSE">JAX Non-Commercial Software License</a>. <a href="https://github.com/TheJacksonLaboratory/DIANNE/blob/main/ACKNOWLEDGEMENTS">Third-party acknowledgements</a>.</footer>
+</body>
+</html>
