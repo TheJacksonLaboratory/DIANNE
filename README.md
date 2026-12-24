@@ -1,11 +1,7 @@
 
-<div style="text-align: center; width: 500px; margin: 0 auto;">
-<img src="./docs/logo.svg" alt="DIANNE logo" width="500"/>
-</div>
-<br>
-
-
 # Segmentation-free localization of histology differential attributes
+
+**Documentation: [thejacksonlaboratory.github.io/DIANNE](https://thejacksonlaboratory.github.io/DIANNE/)**
 
 ## About
 
@@ -30,19 +26,18 @@ All DIANNE workflows operate on standardized, processed WSIs. Raw slides are pre
 
 ## Graphical user interface (GUI)
 
+
 <div style="text-align: center; width: 800px; margin: 0 auto;">
-  <img src="docs/Guided-GUI.jpeg" width="800"/>
-  <p style="text-align: left;"><em><b>Figure 1. Guided labelling GUI.</b> Patches proposed by the algorithm are presented to the user one at a time, and labelled as positive or negative using the corresponding buttons. Patches are drawn from all loaded whole slide images simultaneously and pooled for model training.</em></p>
+  <img src="docs/pages/assets/Freehand-GUI.jpeg" width="800"/>
+  <p style="text-align: left;"><em><b>Figure 2. Freehand labelling GUI.</b> The user navigates a single whole slide image by clicking on the thumbnail on the left and then by zooming and panning the user draws positive or negative contours to label regions of interest based on their own visual judgment. Annotations from all slides are accumulated and pooled for model training.</em></p>
 </div>
 
 <br>
 
 <div style="text-align: center; width: 800px; margin: 0 auto;">
-  <img src="docs/Freehand-GUI.jpeg" width="800"/>
-  <p style="text-align: left;"><em><b>Figure 2. Freehand labelling GUI.</b> The user navigates a single whole slide image by clicking on the thumbnail on the left and then by zooming and panning the user draws positive or negative contours to label regions of interest based on their own visual judgment. Annotations from all slides are accumulated and pooled for model training.</em></p>
+  <img src="docs/pages/assets/Guided-GUI.jpeg" width="800"/>
+  <p style="text-align: left;"><em><b>Figure 1. Guided labelling GUI.</b> Patches proposed by the algorithm are presented to the user one at a time, and labelled as positive or negative using the corresponding buttons. Patches are drawn from all loaded whole slide images simultaneously and pooled for model training.</em></p>
 </div>
-
-
 
 ## Launching DIANNE from Open OnDemand at JAX
 
@@ -134,3 +129,4 @@ For questions, support, or to get involved, please contact the JAX Computational
 DIANNE is released under the terms of the [LICENSE](LICENSE).
 
 See ACKNOWLEDGEMENTS for third-party licenses.
+
