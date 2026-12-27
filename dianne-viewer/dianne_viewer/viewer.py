@@ -746,6 +746,7 @@ def create_viewer(samples, images, width="100%", height="700px", host=None, port
       'settings.js',
       'toolbar.js',
       'roi.js',
+      'prompt.js',
       'demo.js',
       # Extracted UI modules (Part 1b refactor)
       'scalebar.js',

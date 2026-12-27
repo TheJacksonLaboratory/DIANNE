@@ -196,6 +196,7 @@ settings.onChange(k => { if (k === null || k === 'useLocalGpu') window.__ivPaint
 // immediately calls _resizeSecCanvas → getSecondaryFetchEnabled, which closes over this var.
 let _overlayCtrlApi = null;
 let roiTool = null;   // set below when the server supports temporary ROI data
+let promptTool = null;
 const secLayer = createSecondaryLayer({
   root, viewport, settings,
   ACTIVE_SAMPLE_REF: () => ACTIVE_SAMPLE,
@@ -650,6 +651,12 @@ roiTool = (HAS_ROI && HAS_RUN_SUBTILE_INFERENCE) ? createRoiTool({
   overlayApi: _overlayCtrlApi, log, settings,
 }) : null;
 
+// ── Subtile point prompts (experimental; see prompt.js) ─────────────────────
+promptTool = createPromptTool({
+  root, viewport, toolbar, settings, overlayApi: _overlayCtrlApi, BASE_URL,
+  getSample: () => ACTIVE_SAMPLE, log,
+});
+
 // ── Fullscreen ────────────────────────────────────────────────────────────
 createFullscreen({
   overlayControls,
@@ -746,6 +753,7 @@ function setActiveSample(sampleName) {
 
     const savedStrokes = strokesBySample[ACTIVE_SAMPLE];
     draw.setStrokes(savedStrokes.strokes_positive, savedStrokes.strokes_negative);
+    if (promptTool) promptTool.onSampleChange();
   }
 
   for (const card of samplesRibbon.querySelectorAll('[data-sample-card]')) {

@@ -43,6 +43,7 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
     exportJpegMap      : false,      // experimental: after inference, save {sample}-{class}-map.jpeg (1 px per tile/subtile, grayscale = probability) in the annotations dir
     roiMaxPx           : 5000,       // experimental: max ROI frame side, level-0 px
     roiMaxResizedPx    : 8000,       // experimental: max side of the ROI after resizing to the target mpp
+    enablePromptSubtiles : false,    // experimental: show the "prompt" tool (subtile point prompts)
     useLocalGpu        : false,      // no server CUDA: run Run/Run-subtile inference on this browser's GPU (WebGPU)
   }, defaults || {});
 
@@ -467,6 +468,11 @@ function createSettings(toolbarEl, rootEl, defaults, baseUrl, persistedSettings,
       'Enable ROI',
       _makeCheckbox({ key: 'roiEnabled' }),
       'Shows the ROI toolbar button (draw a frame, compute features, run subtile inference on it only).'));
+    panel.appendChild(_makeRow(
+      'Enable subtile prompts',
+      _makeCheckbox({ key: 'enablePromptSubtiles' }),
+      'Shows the "prompt" tool: click positive / negative points to segment similar tissue. Needs\n' +
+      'features/seg-subtile-1-ctranspath_prompt.npz next to the sample image.'));
     panel.appendChild(_makeRow(
       'Export JPEG map',
       _makeCheckbox({ key: 'exportJpegMap' }),

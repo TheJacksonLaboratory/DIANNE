@@ -23,8 +23,8 @@ import numpy as np
 def make_prob_mask_from_points(xi, yi, pi, full_shape, delta, downfactor=16):
     """Rasterize per-patch probabilities into a downsampled 0-255 mask.
 
-    Mirrors the rasterization loop in dianne_utils.mask.makeProbMask (each
-    patch center paints a `delta`-wide square of intensity `p*255`, later
+    Like dianne_utils.mask.makeProbMask, each
+    patch center paints a `delta`-wide square of intensity `p*255` (later
     overlapping squares overwrite earlier ones), but takes the patch centers
     and probabilities directly instead of looking them up through an
     AnnData/original_barcode table.
@@ -47,15 +47,13 @@ def make_prob_mask_from_points(xi, yi, pi, full_shape, delta, downfactor=16):
     fshape = (int(full_shape[0]), int(full_shape[1]))
     downsampled_map = np.zeros(
         (max(1, fshape[0] // downfactor), max(1, fshape[1] // downfactor)), dtype=np.uint8)
-    halfsize = max(1, int(round(delta / (2 * downfactor))))
+    half = delta / 2
 
     for x, y, p in zip(xi, yi, pi):
-        x_ds = int(x // downfactor)
-        y_ds = int(y // downfactor)
-        x1 = max(0, x_ds - halfsize)
-        x2 = min(downsampled_map.shape[1], x_ds + halfsize)
-        y1 = max(0, y_ds - halfsize)
-        y2 = min(downsampled_map.shape[0], y_ds + halfsize)
+        # rasterize the patch's true edges (mask pixel k covers [k, k+1) * downfactor)
+        x1, x2 = (max(0, int(round((x + d) / downfactor))) for d in (-half, half))
+        y1, y2 = (max(0, int(round((y + d) / downfactor))) for d in (-half, half))
+        x2, y2 = max(x2, x1 + 1), max(y2, y1 + 1)
         # p can arrive slightly outside [0, 1] (float noise from the model,
         # or an out-of-range client value) — clamp before casting, since an
         # unclamped negative value overflows the uint8 mask (OverflowError).
@@ -63,3 +61,13 @@ def make_prob_mask_from_points(xi, yi, pi, full_shape, delta, downfactor=16):
         downsampled_map[y1:y2, x1:x2] = int(round(p_clamped * 255))
 
     return downsampled_map, fshape
+
+
+def center_contour_vertices(geojson, downfactor=16):
+    """extractContoursForQuPath places vertices at the top-left corner of boundary mask pixels, which shifts
+    contours up and left; move them to the pixel centers."""
+    for feature in geojson['features']:
+        geom = feature['geometry']
+        geom['coordinates'] = [[[x + downfactor / 2, y + downfactor / 2] for x, y in ring]
+                               for ring in geom['coordinates']]
+    return geojson

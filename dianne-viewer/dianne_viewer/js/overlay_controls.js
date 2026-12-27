@@ -833,6 +833,7 @@ function createOverlayControls({
     computeRoi,
     runSearch,
     clearPredPoints: () => { predPoints = []; },
+    getPredPoints: () => predPoints,
     drawContourLayer,
     clearContours,
   };

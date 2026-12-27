@@ -69,6 +69,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
     { name: 'annot_draw',    label: 'draw',  title: 'Freehand/disk brush → unclassified library annotation', freehandCls: 'unclassified' },
     { name: 'draw_positive', label: 'draw+', title: 'Draw positive contour' },
     { name: 'draw_negative', label: 'draw-', title: 'Draw negative contour' },
+    { name: 'prompt',        label: 'prompt', title: 'Subtile point prompts (experimental)' },
     // { name: 'click',         label: '⊕',     title: 'Click to record point' },
   ];
 
@@ -87,6 +88,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
   }
 
   const buttons = {};
+  let promptHooks = null, promptOk = false;  // set by prompt.js
   for (const t of tools) {
     const btn = document.createElement('button');
     btn.textContent = t.label;
@@ -476,7 +478,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
     const _origSyncAnnotBrushRow3 = annotationsOptions._syncAnnotBrushRow;
     annotationsOptions._syncAnnotBrushRow = (name) => {
       _origSyncAnnotBrushRow3(name);
-      annotRow.style.display = (name === 'pan' || _isDrawTool(name)) ? 'none' : 'flex';
+      annotRow.style.display = (_isPanLike(name) || _isDrawTool(name)) ? 'none' : 'flex';
     };
   }
 
@@ -1204,6 +1206,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
 
   function setTool(name) {
     if (inputLocked && name !== 'pan') return;  // drawing tools disabled while inference runs
+    if (name === 'prompt' && !promptOk) return;
     activeTool = name;
     for (const [n, btn] of Object.entries(buttons)) {
       btn.style.background = (n === name) ? 'rgba(255,255,255,0.2)' : 'transparent';
@@ -1211,7 +1214,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
     const showDraw = _isDrawTool(name) ? 'flex' : 'none';
     drawRow2.style.display = showDraw;
     if (classRow) {
-      classRow.style.display = (name === 'pan' || _isDrawTool(name)) ? 'none' : 'flex';
+      classRow.style.display = (_isPanLike(name) || _isDrawTool(name)) ? 'none' : 'flex';
       classPicker.refresh();
       annotationsOptions.annotationsCanvas.setFreehandMode(classPicker.get());
     }
@@ -1236,9 +1239,13 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
     container.style.cursor =
       name === 'pan'        ? 'grab' :
       name === 'annot_drag' ? 'grab' :
+      name === 'prompt'     ? 'crosshair' :
       (_isDrawTool(name) || _isAnnotDrawTool2(name) || _isSculptTool2(name) || _isWandTool2(name)) ? 'none' :
       'cell';
+    if (promptHooks) promptHooks.onTool(name);
   }
+
+  function _isPanLike(name) { return name === 'pan' || name === 'prompt'; }
 
   function _isAnnotDrawTool2(name) {
     return name === 'annot_draw' || name === 'annot_draw_positive' || name === 'annot_draw_negative';
@@ -1265,7 +1272,18 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
       btn.style.opacity = locked ? '0.35' : '1';
       btn.style.cursor  = locked ? 'not-allowed' : 'pointer';
     }
+    if (!locked) setPromptAvailable(promptOk);
     if (!locked && _toolBeforeLock) { setTool(_toolBeforeLock); _toolBeforeLock = null; }
+  }
+
+  function setPromptAvailable(ok, reason) {
+    promptOk = !!ok;
+    const b = buttons.prompt;
+    b.disabled = !ok || inputLocked;
+    b.style.opacity = b.disabled ? '0.35' : '1';
+    b.style.cursor  = b.disabled ? 'not-allowed' : 'pointer';
+    b.title = 'Subtile point prompts (experimental)' + (!ok && reason ? ' — unavailable: ' + reason : '');
+    if (!ok && activeTool === 'prompt') setTool('pan');
   }
 
   setTool('pan');   // initial state
@@ -1316,7 +1334,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
     mouseDownPos = { x: e.clientX, y: e.clientY };
     const { x: vpX, y: vpY } = _toVP(e);
 
-    if (activeTool === 'pan') {
+    if (_isPanLike(activeTool)) {
       panning = true;
       panX = e.clientX; panY = e.clientY;
       const t = viewport.getTransform();
@@ -1347,7 +1365,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
     if (manualAligning && typeof draw.onMouseMove === 'function') {
       draw.onMouseMove(..._toVPArr(e));
     }
-    if (activeTool === 'pan' && panning) {
+    if (_isPanLike(activeTool) && panning) {
       viewport.panBy(e.clientX - panX, e.clientY - panY);
       panX = e.clientX; panY = e.clientY;
     } else if (_isDrawTool(activeTool)) {
@@ -1379,11 +1397,12 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
   });
 
   window.addEventListener('mouseup', e => {
-    if (activeTool === 'pan' && panning) {
+    if (_isPanLike(activeTool) && panning) {
       panning = false;
-      container.style.cursor = 'grab';
-      // Single click in pan mode (not a drag) → hover click panel
-      if (hoverInteraction && mouseDownPos && _dist(e, mouseDownPos) < 4) {
+      container.style.cursor = activeTool === 'prompt' ? 'crosshair' : 'grab';
+      if (activeTool === 'prompt') {
+        if (promptHooks && mouseDownPos && _dist(e, mouseDownPos) < 4) promptHooks.onClick(..._toVPArr(e), e.shiftKey);
+      } else if (hoverInteraction && mouseDownPos && _dist(e, mouseDownPos) < 4) {  // single click → hover click panel
         const [vpX, vpY] = _toVPArr(e);
         hoverInteraction.onMouseClick(vpX, vpY);
       }
@@ -1515,7 +1534,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
       pinchDistPrev = _touchDist(e.touches[0], e.touches[1]);
     } else if (e.touches.length === 1 && !touchMode) {
       const { x: vpX, y: vpY } = _touchPt(e.touches[0]);
-      if (activeTool === 'pan') {
+      if (_isPanLike(activeTool)) {
         touchMode = 'pan';
         tPanX = e.touches[0].clientX; tPanY = e.touches[0].clientY;
       } else if (_isDrawTool(activeTool)) {
@@ -1590,6 +1609,12 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
     setInputLocked,
     setMonoActive,
     setSecChVisible,
+    setPromptAvailable,
+    setPromptVisible: (show) => {
+      buttons.prompt.style.display = show ? '' : 'none';
+      if (!show && activeTool === 'prompt') setTool('pan');
+    },
+    setPromptHooks: (hooks) => { promptHooks = hooks; bar.insertBefore(hooks.row, toolRow.nextSibling); },
     checkActiveUsers,
     // Insert an extra button row right after the save/run row (or at the end if that row is absent).
     addRow: (el) => bar.insertBefore(el, _saveRow.parentNode === bar ? _saveRow.nextSibling : null),

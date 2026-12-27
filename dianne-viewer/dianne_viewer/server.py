@@ -16,7 +16,8 @@ import numpy as np
 from dianne_utils.mask import extractContoursForQuPath
 from dianne_utils.utils import InferenceCancelled
 
-from .contours import make_prob_mask_from_points
+from .contours import make_prob_mask_from_points, center_contour_vertices
+from . import promptutils
 
 # Standard H&E stain vectors (Ruifrok & Johnston), rows = stains, cols = RGB
 _HE_MATRIX = np.array([
@@ -690,9 +691,9 @@ class ViewerServer:
         re-deriving them server-side from the image object)."""
         downsampled_map, fshape = make_prob_mask_from_points(
             xi, yi, pi, (full_height, full_width), delta, downfactor=downfactor)
-        return extractContoursForQuPath(
+        return center_contour_vertices(extractContoursForQuPath(
             downsampled_map, fshape, cutoff=cutoff, min_area=min_area,
-            downfactor=downfactor, sigma=sigma, annotation_name=annotation_name)
+            downfactor=downfactor, sigma=sigma, annotation_name=annotation_name), downfactor)
 
     def export_prob_map(self, sample, class_name, xi, yi, pi, delta):
         """Save {sample}-{class}-map.jpeg in annotations_dir: 1 pixel per tile/subtile (grid step = delta),
@@ -1332,6 +1333,15 @@ class ViewerServer:
                     else:
                         self._respond(404, b'unknown')
 
+                elif parsed.path == '/prompt_status':   # can ?sample= be point-prompted?
+                    sample = parse_qs(parsed.query).get('sample', [''])[0]
+                    try:
+                        promptutils.load(srv.images.get(sample))
+                        out = {'ok': True}
+                    except Exception as exc:
+                        out = {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
+                    self._respond(200, json.dumps(out).encode(), 'application/json')
+
                 elif parsed.path == '/inference_progress':
                     body = json.dumps(srv._inference_progress).encode()
                     self._respond(200, body, 'application/json')
@@ -1937,6 +1947,16 @@ class ViewerServer:
                         import traceback; traceback.print_exc()
                         body = json.dumps({'ok': False, 'error': str(exc)}).encode()
                     self._respond(200, body, 'application/json')
+                    return
+
+                elif parsed.path == '/prompt_mask':
+                    try:
+                        out = {'ok': True, **promptutils.run(
+                            srv.images.get(data.get('sample')), data.get('points') or [], data.get('neg_points') or [],
+                            **{k: data[k] for k in ('alpha', 'max_frac', 'connected', 'scale') if k in data})}
+                    except Exception as exc:
+                        out = {'ok': False, 'error': str(exc)}
+                    self._respond(200, json.dumps(out).encode(), 'application/json')
                     return
 
                 elif parsed.path == '/annotations/export_map':
