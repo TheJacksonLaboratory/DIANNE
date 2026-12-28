@@ -1401,7 +1401,7 @@ function createToolbar(container, viewport, draw, baseUrl, runInferenceOptions, 
       panning = false;
       container.style.cursor = activeTool === 'prompt' ? 'crosshair' : 'grab';
       if (activeTool === 'prompt') {
-        if (promptHooks && mouseDownPos && _dist(e, mouseDownPos) < 4) promptHooks.onClick(..._toVPArr(e), e.shiftKey);
+        if (promptHooks && mouseDownPos && _dist(e, mouseDownPos) < 4) promptHooks.onClick(..._toVPArr(e), e.altKey || e.shiftKey);
       } else if (hoverInteraction && mouseDownPos && _dist(e, mouseDownPos) < 4) {  // single click → hover click panel
         const [vpX, vpY] = _toVPArr(e);
         hoverInteraction.onMouseClick(vpX, vpY);

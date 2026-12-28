@@ -1,6 +1,6 @@
 /**
  * prompt.js — experimental subtile point prompts ("prompt" toolbar button).
- * Click adds a point (Shift+click: opposite sign), double-click selects, Del removes, Esc deselects.
+ * Click adds a point (holding Alt/Option or Shift: opposite sign), double-click selects, Del removes, Esc deselects.
  * The server-side mask (promptutils.py) is shown as the ordinary inference heatmap.
  */
 function createPromptTool({ root, viewport, toolbar, settings, overlayApi, BASE_URL, getSample, log }) {
@@ -66,7 +66,7 @@ function createPromptTool({ root, viewport, toolbar, settings, overlayApi, BASE_
     i.style.cssText = css + 'width:52px;';
     return i;
   }
-  const posBtn = button('+ point', 'Add positive (include) points; Shift+click adds the opposite', () => setSign(false));
+  const posBtn = button('+ point', 'Add positive (include) points; holding Alt/Option or Shift adds the opposite', () => setSign(false));
   const negBtn = button('− point', 'Add negative (exclude) points', () => setSign(true));
   button('✕', 'Remove all prompt points of this sample', () => { points().length = 0; selected = null; draw(); update(); });
   const alpha = field(1, 'alpha', number(0.1, 0.01, 0.99, 0.01), 'Restart probability: higher = more local');
@@ -78,12 +78,20 @@ function createPromptTool({ root, viewport, toolbar, settings, overlayApi, BASE_
   for (const v of [1, 2, 4, 8]) scale.add(new Option(v, v, v === 2, v === 2));
   scale.style.cssText = css + 'background:#222;';
   field(2, 'SCALE', scale, 'Mask pixels per subtile: higher = smoother borders, slower');
-  function setSign(neg) {
-    sign = neg;
+  function setSign(neg) { sign = neg; paintSign(neg); }
+  function paintSign(neg) {   // highlight the sign a click would add right now
     posBtn.style.background = neg ? 'transparent' : 'rgba(32,208,96,0.45)';
     negBtn.style.background = neg ? 'rgba(255,48,48,0.45)' : 'transparent';
   }
   setSign(false);
+  function onAlt(e) {         // held Alt/Option temporarily reverses the sign
+    if (e.key !== 'Alt' || toolbar.getActiveTool() !== 'prompt') return;
+    e.preventDefault();       // keeps Alt release from focusing the browser menu
+    paintSign(sign !== (e.type === 'keydown'));
+  }
+  window.addEventListener('keydown', onAlt);
+  window.addEventListener('keyup', onAlt);
+  window.addEventListener('blur', () => paintSign(sign));   // Alt+Tab never delivers the keyup
 
   // ── mask request (one in flight; the latest state wins) ────────────────────
   function clearShown() {
@@ -124,11 +132,11 @@ function createPromptTool({ root, viewport, toolbar, settings, overlayApi, BASE_
   function hit(vpX, vpY) {
     return points().find(p => { const s = viewport.toScreenSpace(p.x, p.y); return Math.hypot(s.x - vpX, s.y - vpY) <= HIT_PX; });
   }
-  function onClick(vpX, vpY, shift) {
+  function onClick(vpX, vpY, reverse) {
     if (hit(vpX, vpY)) return;          // also keeps a double-click from stacking points
     const p = viewport.toImageSpace(vpX, vpY), img = viewport.getImageSize();
     if (p.x < 0 || p.y < 0 || p.x >= img.width || p.y >= img.height) return;
-    lastAdded = { x: p.x, y: p.y, neg: sign !== shift };
+    lastAdded = { x: p.x, y: p.y, neg: sign !== reverse };
     points().push(lastAdded);
     selected = null; draw(); update();
   }
